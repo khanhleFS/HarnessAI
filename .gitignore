@@ -1,0 +1,23 @@
+# Build output / dependencies
+backend/target/
+frontend/dist/
+frontend/node_modules/
+**/node_modules/
+data/*.mv.db
+data/*.trace.db
+data/*.lock.db
+data/*.log
+# Local env / secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# IDE / OS junk (machine specific, do not push)
+.idea/
+*.iml
+.vscode/
+Thumbs.db
+.DS_Store
