@@ -23,10 +23,13 @@ const GUARDED_WRITE_PATTERNS: readonly RegExp[] = [
   /(^|\/)\.git\//i,
   /(^|\/)\.claude\//i,
   /(^|\/)\.dsh\//i,
+  /(^|\/)agent-presets\//i,
   /(^|\/)hooks\/guard\.py$/i,
   /(^|\/)hooks\/hooks\.json$/i,
   /(^|\/)src\/guard\.ts$/i,
+  /(^|\/)src\/roles\//i,
   /(^|\/)lib\/guard\.js$/i,
+  /(^|\/)lib\/roles\//i,
   /(^|\/)cordis(\.dev)?\.patch\.yml$/i,
 ];
 
@@ -37,10 +40,13 @@ const GUARDED_CMD_WRITE_PATTERNS: readonly RegExp[] = [
   /(^|[\s/'"=(])\.git\//i,
   /(^|[\s/'"=(])\.claude\//i,
   /(^|[\s/'"=(])\.dsh\//i,
+  /(^|[\s/'"=(])agent-presets\//i,
   /(^|[\s/'"=(])hooks\/guard\.py\b/i,
   /(^|[\s/'"=(])hooks\/hooks\.json\b/i,
   /(^|[\s/'"=(])src\/guard\.ts\b/i,
+  /(^|[\s/'"=(])src\/roles\//i,
   /(^|[\s/'"=(])lib\/guard\.js\b/i,
+  /(^|[\s/'"=(])lib\/roles\//i,
   /(^|[\s/'"=(])cordis(\.dev)?\.patch\.yml\b/i,
 ];
 

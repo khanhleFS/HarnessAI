@@ -10,13 +10,29 @@
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
     },
-    "./cli": "./lib/cli.js"
+    "./cli": "./lib/cli.js",
+    "./roles/spec-analyst": {
+      "types": "./lib/roles/spec-analyst.d.ts",
+      "default": "./lib/roles/spec-analyst.js"
+    },
+    "./roles/implementer": {
+      "types": "./lib/roles/implementer.d.ts",
+      "default": "./lib/roles/implementer.js"
+    },
+    "./roles/verifier": {
+      "types": "./lib/roles/verifier.d.ts",
+      "default": "./lib/roles/verifier.js"
+    }
   },
   "bin": {
     "dsh-jira-harness": "./lib/cli.js"
   },
   "files": [
     "lib",
+    "skills",
+    "agent-presets",
+    "templates",
+    "AGENTS.md",
     "cordis.patch.yml",
     ".env.example",
     "README.md",
@@ -30,7 +46,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/guard.test.ts tests/jira.test.ts tests/ticket-lock.test.ts tests/plugin.test.ts"
+    "test": "node --test tests/guard.test.ts tests/jira.test.ts tests/ticket-lock.test.ts tests/plugin.test.ts tests/presets.test.ts"
   },
   "keywords": [
     "deepseek",
@@ -59,7 +75,9 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.0",
     "@deepseek-ai/dsh-commands": ">=0.0.1-0",
+    "@deepseek-ai/dsh-scope": ">=0.0.1-0",
     "@deepseek-ai/dsh-skill": ">=0.0.1-0",
+    "@deepseek-ai/dsh-system-prompt": ">=0.0.1-0",
     "@deepseek-ai/dsh-tools": ">=0.0.1-0",
     "@deepseek-ai/schemastery": ">=3.0.0"
   },
@@ -68,6 +86,12 @@
       "optional": true
     },
     "@deepseek-ai/dsh-commands": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-scope": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-system-prompt": {
       "optional": true
     },
     "@deepseek-ai/schemastery": {

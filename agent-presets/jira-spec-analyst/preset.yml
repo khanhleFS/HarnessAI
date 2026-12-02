@@ -1,0 +1,3 @@
+name: Jira Spec Analyst
+description: Read-only Jira ticket specification analyst — inspects repository and ticket requirements without modifying files, git state, or Jira.
+order: 40

@@ -10,6 +10,8 @@ export { Config, type HarnessPluginConfig, type ResolvedHarnessConfig, loadDoten
 export * from './guard.ts';
 export * from './jira.ts';
 export * from './preflight.ts';
+export * from './presets.ts';
+export * from './roles/shared.ts';
 export * from './skills.ts';
 export * from './ticket-lock.ts';
 export * from './tools.ts';

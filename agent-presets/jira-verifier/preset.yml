@@ -1,0 +1,3 @@
+name: Jira Verifier
+description: Independent read-only verification subagent — inspects git diff, runs verify_repo, checks test coverage per acceptance criterion, and cannot edit files.
+order: 42

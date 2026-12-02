@@ -1,0 +1,3 @@
+name: Jira Implementer
+description: Focused implementation and test-authoring subagent — edits code and tests on ai/* branches while blocking git commit/push, PR creation, and Jira mutations.
+order: 41

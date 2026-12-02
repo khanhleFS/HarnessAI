@@ -1,0 +1,2 @@
+- id: jira-role-verifier
+  name: dsh-jira-harness/roles/verifier

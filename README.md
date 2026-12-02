@@ -19,12 +19,17 @@ Không còn phụ thuộc `python3` hay shell hook rời: toàn bộ Jira client
 | **Tool** | `ticket_lock` | Lock nguyên tử theo từng ticket bên ngoài repo (`~/.dsh-jira-harness/locks`), tự thu hồi lock treo sau 120 phút |
 | **Tool** | `verify_repo` | Entry point cố định chạy kiểm tra repo (`mvn -B -q verify`, `gradlew --quiet check`, `npm test` + `npm run build`, `pytest`) |
 | **Tool** | `jira_preflight` | Kiểm tra read-only toàn diện trước khi chạy thật (env, Jira auth, ticket label, acceptance criteria, transitions, git, `gh auth`) |
-| **User Skill (`/`)** | `/ticket <PROJ-123>` | Slash workflow điều phối trọn luồng từ đọc ticket → Spec Analyst → Implementer → Verifier → Draft PR → cập nhật Jira |
-| **User Skill (`/`)** | `/fix-review <PR>` | Slash workflow sửa PR theo review comments (chỉ nhận PR do bot tạo trên nhánh `ai/*`) |
-| **Model Skill** | `jira-ticket-workflow` | Bộ quy ước đặt tên branch/commit/PR, giới hạn vòng sửa, xử lý untrusted input và tách vai trò subagent |
+| **User Skill (`/`)** | `/ticket` (`skills/ticket/SKILL.md`) | Slash workflow điều phối trọn luồng từ đọc ticket → `jira-spec-analyst` → `jira-implementer` → `jira-verifier` → Draft PR → cập nhật Jira |
+| **User Skill (`/`)** | `/fix-review` (`skills/fix-review/SKILL.md`) | Slash workflow sửa PR theo review comments (chỉ nhận PR do bot tạo trên nhánh `ai/*`) |
+| **Model Skill** | `jira-ticket-workflow` (`skills/jira-ticket-workflow/SKILL.md`) | Bộ quy ước đặt tên branch/commit/PR, giới hạn vòng sửa, xử lý untrusted input và phân tách 3 Agent Presets |
+| **Agent Preset** | `jira-spec-analyst` (`agent-presets/jira-spec-analyst/`) | Subagent **100% READ-ONLY** (`preset.yml` + `agent.cordis.yml` + `ROLE.md`): khóa cứng quyền sửa file, lệnh shell ghi và Jira write bằng `ctx.tools.restrict` + `ctx.tools.guard` |
+| **Agent Preset** | `jira-implementer` (`agent-presets/jira-implementer/`) | Subagent viết code + test trên nhánh `ai/*`: khóa quyền `git commit`, `git push`, `gh pr create` và Jira/lock tools |
+| **Agent Preset** | `jira-verifier` (`agent-presets/jira-verifier/`) | Subagent **100% READ-ONLY** kiểm chứng độc lập: khóa quyền sửa file & git write, chạy `verify_repo` và đối chiếu Acceptance Criteria |
 | **UI Command (`/`)** | `/preflight <PROJ-123>` | Lệnh chạy trực tiếp không tốn LLM token để kiểm tra môi trường & ticket |
 | **UI Command (`/`)** | `/ticket-lock <action> <KEY>` | Kiểm tra / lấy / nhả lock trực tiếp ngay trong giao diện DSH (`status`, `acquire`, `release`) |
-| **CLI** | `dsh-jira-harness` (`src/cli.ts`) | Tiện ích dòng lệnh chạy `preflight`, `jira`, `lock`, `verify`, và `headless` |
+| **UI Command (`/`)** | `/install-presets` | Cài đặt 3 Agent Presets vào `~/.dsh/.agent-presets/` ngay từ giao diện DSH |
+| **Repo Guidance** | `AGENTS.md` & `templates/AGENTS.target-repo.md` | Hướng dẫn chuẩn cho coding agent trên repo này và mẫu `AGENTS.md` để chép sang các repo dự án đích |
+| **CLI** | `dsh-jira-harness` (`src/cli.ts`) | Tiện ích dòng lệnh chạy `preflight`, `jira`, `lock`, `verify`, `install-presets`, `presets`, và `headless` |
 
 ---
 
@@ -39,14 +44,18 @@ npm install
 npm run build
 ```
 
-### 2. Cài vào Profile của DeepSeek Harness
+### 2. Cài vào Profile & Cài đặt 3 Agent Presets của DeepSeek Harness
 
 ```bash
-# Cài bundle vào profile mặc định hoặc profile web/desktop/headless
+# Cài bundle plugin vào profile mặc định hoặc profile web/desktop/headless
 dsh plugin --profile web add .
-# hoặc với npx:
-npx @deepseek-ai/dsh plugin --profile web add .
+
+# Cài đặt 3 Agent Presets (jira-spec-analyst, jira-implementer, jira-verifier) vào ~/.dsh/.agent-presets/
+node lib/cli.js install-presets
+# (hoặc gõ /install-presets ngay bên trong phiên DSH)
 ```
+
+> Khi đem chạy trên repo dự án đích, hãy sao chép mẫu `templates/AGENTS.target-repo.md` thành `AGENTS.md` ở gốc repo đích để cung cấp lệnh build/test chính xác.
 
 ### 3. Chế độ Dev (Hot-load trực tiếp từ TypeScript, không cần build lại)
 

@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import '@deepseek-ai/dsh-commands';
 import { type HarnessPluginConfig, resolveHarnessConfig } from './config.ts';
+import { installAgentPresets } from './presets.ts';
 import { runPreflight } from './preflight.ts';
 import { acquireLock, getLockStatus, releaseLock } from './ticket-lock.ts';
 
@@ -85,6 +86,31 @@ export function registerHarnessCommands(ctx: Context, pluginConfig: HarnessPlugi
           return {
             kind: 'error',
             text: `Unknown action '${action}'. Expected status, acquire, or release.`,
+          };
+        } catch (error) {
+          return {
+            kind: 'error',
+            text: error instanceof Error ? error.message : String(error),
+          };
+        }
+      },
+    }),
+  );
+
+  // 3. /install-presets [dsh-home] — install bundled Agent Presets into ~/.dsh/.agent-presets/
+  disposers.push(
+    ctx.commands.register({
+      name: 'install-presets',
+      description:
+        'Install bundled DSH Agent Presets (jira-spec-analyst, jira-implementer, jira-verifier) into ~/.dsh/.agent-presets/.',
+      input: { hint: '[optional-dsh-home]' },
+      handler({ rawInput }) {
+        try {
+          const customHome = rawInput.trim() || undefined;
+          const res = installAgentPresets({ dshHome: customHome });
+          return {
+            kind: 'success',
+            text: `Installed ${res.installed.join(', ')} into ${res.targetRoot}`,
           };
         } catch (error) {
           return {

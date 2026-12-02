@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveHarnessConfig } from './config.ts';
 import { commentTicket, getTicket, transitionTicket, validateKey } from './jira.ts';
 import { runPreflight } from './preflight.ts';
+import { installAgentPresets, listBundledPresets } from './presets.ts';
 import { renderHeadlessTicketPrompt } from './skills.ts';
 import { acquireLock, getLockStatus, releaseLock } from './ticket-lock.ts';
 import { verifyRepo } from './verify.ts';
@@ -17,6 +18,8 @@ const USAGE = `Usage:
   dsh-jira-harness jira transition <PROJ-123> <status> [--dry-run]
   dsh-jira-harness lock <acquire|release|status> <PROJ-123>
   dsh-jira-harness verify [repo-dir]
+  dsh-jira-harness install-presets [dsh-home]
+  dsh-jira-harness presets
   dsh-jira-harness headless <PROJ-123> [--json]
 `;
 
@@ -151,6 +154,19 @@ async function main(argv: string[]): Promise<number> {
     const res = await verifyRepo(args[1]);
     console.log(res.summary);
     return res.exitCode;
+  }
+
+  if (sub === 'install-presets') {
+    const res = installAgentPresets({ dshHome: args[1] });
+    console.log(`Installed presets (${res.installed.join(', ')}) -> ${res.targetRoot}`);
+    return 0;
+  }
+
+  if (sub === 'presets') {
+    for (const preset of listBundledPresets()) {
+      console.log(`${preset.id}: ${preset.name} — ${preset.description}`);
+    }
+    return 0;
   }
 
   if (sub === 'headless' && args.length === 2) {
