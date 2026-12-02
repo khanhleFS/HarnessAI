@@ -1,0 +1,7 @@
+{
+  "name": "jira-harness",
+  "version": "0.1.0",
+  "description": "Đọc Jira ticket, tự code, tự test, tự push branch ai/* và mở PR. Có guardrails cho team.",
+  "keywords": ["jira", "automation", "pr", "harness"],
+  "license": "MIT"
+}
