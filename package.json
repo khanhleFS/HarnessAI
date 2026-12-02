@@ -22,7 +22,9 @@
     "./roles/verifier": {
       "types": "./lib/roles/verifier.d.ts",
       "default": "./lib/roles/verifier.js"
-    }
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
   },
   "bin": {
     "dsh-jira-harness": "./lib/cli.js"
@@ -70,33 +72,8 @@
   },
   "homepage": "https://github.com/khanhleFS/HarnessAI",
   "engines": {
-    "node": ">=22.6.0"
-  },
-  "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.0.0",
-    "@deepseek-ai/dsh-commands": ">=0.0.1-0",
-    "@deepseek-ai/dsh-scope": ">=0.0.1-0",
-    "@deepseek-ai/dsh-skill": ">=0.0.1-0",
-    "@deepseek-ai/dsh-system-prompt": ">=0.0.1-0",
-    "@deepseek-ai/dsh-tools": ">=0.0.1-0",
-    "@deepseek-ai/schemastery": ">=3.0.0"
-  },
-  "peerDependenciesMeta": {
-    "@deepseek-ai/dsh-skill": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-commands": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-scope": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-system-prompt": {
-      "optional": true
-    },
-    "@deepseek-ai/schemastery": {
-      "optional": true
-    }
+    "node": ">=22.6.0",
+    "dsh": ">=0.2.0 <0.3.0"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "^4.1.0",

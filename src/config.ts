@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import Schema from '@deepseek-ai/schemastery';
+import type SchemaType from '@deepseek-ai/schemastery';
 
 export interface HarnessPluginConfig {
   jiraBaseUrl?: string;
@@ -35,21 +35,31 @@ export interface ResolvedHarnessConfig {
   allowOtherPr: boolean;
 }
 
-export const Config: Schema<HarnessPluginConfig> = Schema.object({
-  jiraBaseUrl: Schema.string().description('Jira Cloud base URL (falls back to JIRA_BASE_URL).'),
-  jiraEmail: Schema.string().description('Jira bot account email (falls back to JIRA_EMAIL).'),
-  jiraApiToken: Schema.string().role('secret').description('Jira bot API token (falls back to JIRA_API_TOKEN).'),
-  requiredLabel: Schema.string().default('ai-ready').description('Only pick up tickets with this label (empty disables check).'),
-  allowedTransitions: Schema.array(Schema.string()).default(['In Review']).description('Allowed Jira workflow transitions.'),
-  branchPrefix: Schema.string().default('ai/').description('Required git branch prefix for automated commits/pushes.'),
-  maxFixRounds: Schema.natural().default(3).description('Maximum implement-verify fix rounds per ticket.'),
-  lockTtlMinutes: Schema.natural().default(120).description('Minutes before a per-ticket lock is treated as stale.'),
-  stateDir: Schema.string().description('Directory for per-ticket locks outside target repositories.'),
-  commentDedupe: Schema.boolean().default(true).description('Skip posting duplicate Jira comments.'),
-  allowHttp: Schema.boolean().default(false).description('Allow plain http:// Jira base URL for local test stubs.'),
-  allowCiEdit: Schema.boolean().default(false).description('Allow editing CI workflows, git internals, or guard configs.'),
-  allowOtherPr: Schema.boolean().default(false).description('Allow /fix-review to operate on PRs not authored by the bot.'),
-});
+let schemaRuntime: typeof SchemaType | undefined;
+try {
+  schemaRuntime = (await import('@deepseek-ai/schemastery')).default;
+} catch {
+  schemaRuntime = undefined;
+}
+
+export const Config: SchemaType<HarnessPluginConfig> | undefined =
+  schemaRuntime === undefined
+    ? undefined
+    : schemaRuntime.object({
+        jiraBaseUrl: schemaRuntime.string().description('Jira Cloud base URL (falls back to JIRA_BASE_URL).'),
+        jiraEmail: schemaRuntime.string().description('Jira bot account email (falls back to JIRA_EMAIL).'),
+        jiraApiToken: schemaRuntime.string().role('secret').description('Jira bot API token (falls back to JIRA_API_TOKEN).'),
+        requiredLabel: schemaRuntime.string().default('ai-ready').description('Only pick up tickets with this label (empty disables check).'),
+        allowedTransitions: schemaRuntime.array(schemaRuntime.string()).default(['In Review']).description('Allowed Jira workflow transitions.'),
+        branchPrefix: schemaRuntime.string().default('ai/').description('Required git branch prefix for automated commits/pushes.'),
+        maxFixRounds: schemaRuntime.natural().default(3).description('Maximum implement-verify fix rounds per ticket.'),
+        lockTtlMinutes: schemaRuntime.natural().default(120).description('Minutes before a per-ticket lock is treated as stale.'),
+        stateDir: schemaRuntime.string().description('Directory for per-ticket locks outside target repositories.'),
+        commentDedupe: schemaRuntime.boolean().default(true).description('Skip posting duplicate Jira comments.'),
+        allowHttp: schemaRuntime.boolean().default(false).description('Allow plain http:// Jira base URL for local test stubs.'),
+        allowCiEdit: schemaRuntime.boolean().default(false).description('Allow editing CI workflows, git internals, or guard configs.'),
+        allowOtherPr: schemaRuntime.boolean().default(false).description('Allow /fix-review to operate on PRs not authored by the bot.'),
+      });
 
 /**
  * Load KEY=VALUE pairs from a `.env` file into `env` without overriding existing variables.

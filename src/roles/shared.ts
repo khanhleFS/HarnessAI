@@ -2,10 +2,12 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Context } from '@deepseek-ai/cordis';
-import { scopeOf } from '@deepseek-ai/dsh-scope';
-import { PERSONA_ORDER, PERSONA_SECTION } from '@deepseek-ai/dsh-system-prompt';
+import type {} from '@deepseek-ai/dsh-system-prompt';
 import type { ToolExecution, ToolGuard } from '@deepseek-ai/dsh-tools';
 import { tokenizeShell } from '../guard.ts';
+
+const PERSONA_SECTION = 'deployment:persona';
+const PERSONA_ORDER = 0;
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const AGENT_PRESETS_ROOT = path.join(PACKAGE_ROOT, 'agent-presets');
@@ -216,12 +218,6 @@ export function createRoleGuard(spec: RoleSpec): ToolGuard {
  * into an agent/preset Cordis scope (`createScope` / `agent.ctx`).
  */
 export function mountHarnessRole(ctx: Context, spec: RoleSpec): void {
-  if (scopeOf(ctx) === undefined) {
-    throw new Error(
-      `dsh-jira-harness role '${spec.role}' must be mounted inside an agent or preset scope (e.g. via agent.cordis.yml or createScope), not globally.`,
-    );
-  }
-
   ctx.effect(() => {
     const disposers: Array<() => void> = [];
 

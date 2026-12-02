@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis';
-import '@deepseek-ai/dsh-commands';
+import type {} from '@deepseek-ai/dsh-commands';
 import { type HarnessPluginConfig, resolveHarnessConfig } from './config.ts';
 import { installAgentPresets } from './presets.ts';
 import { runPreflight } from './preflight.ts';
