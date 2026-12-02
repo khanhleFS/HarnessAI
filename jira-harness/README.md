@@ -19,22 +19,35 @@
 | Test | `tests/` | Test cho guard, jira.py và lock (stdlib, không cần cài gì) |
 
 ## Cài đặt cho team
-1. Đẩy thư mục này lên một git repo của team (hoặc dùng làm marketplace nội bộ) rồi cài bằng lệnh plugin của Claude Code.
-   Thử nhanh cục bộ: `claude --plugin-dir ./jira-harness`.
-2. Đặt biến môi trường (dùng **bot account**, token quyền tối thiểu):
+
+**Từ marketplace (khuyến nghị khi chia sẻ):**
+1. Push repo này lên GitHub (public, hoặc private nhưng người dùng phải có quyền).
+2. Người dùng chạy:
    ```
-   JIRA_BASE_URL=https://yourco.atlassian.net
-   JIRA_EMAIL=bot@yourco.com
-   JIRA_API_TOKEN=...
-   # tuỳ chọn
-   JIRA_REQUIRED_LABEL=ai-ready          # chỉ làm ticket có label này
-   JIRA_ALLOWED_TRANSITIONS="In Review"  # mặc định cũng là "In Review"
-   HARNESS_MAX_FIX_ROUNDS=3
-   HARNESS_MAX_TURNS=60
+   /plugin marketplace add khanhleFS/HarnessAI
+   /plugin install jira-harness@harness-ai
    ```
-3. Cần `gh auth login` (token chỉ push branch + tạo PR, không quyền merge), `python3`, `git`.
+   Hoặc bằng CLI: `claude plugin marketplace add khanhleFS/HarnessAI` rồi
+   `claude plugin install jira-harness@harness-ai`.
+3. Cập nhật: `/plugin marketplace update` + `/plugin update jira-harness@harness-ai` (cần restart).
+
+**Dev cục bộ:** `claude --plugin-dir ./jira-harness` (không cần marketplace, nhưng chỉ trên máy bạn).
+Trước khi publish: `claude plugin validate .` và `claude plugin validate ./jira-harness`.
+
+**Biến môi trường** (dùng **bot account**, token quyền tối thiểu):
+```
+JIRA_BASE_URL=https://yourco.atlassian.net
+JIRA_EMAIL=bot@yourco.com
+JIRA_API_TOKEN=...
+# tuỳ chọn
+JIRA_REQUIRED_LABEL=ai-ready          # chỉ làm ticket có label này
+JIRA_ALLOWED_TRANSITIONS="In Review"  # mặc định cũng là "In Review"
+HARNESS_MAX_FIX_ROUNDS=3
+HARNESS_MAX_TURNS=60
+```
+4. Cần `gh auth login` (token chỉ push branch + tạo PR, không quyền merge), `python3`, `git`.
    Trên Linux container có sẵn `python3`; trên Windows, hook gọi `python3` nên cần alias hoặc dùng WSL/container.
-4. Bật branch protection cho `main` + bắt buộc review. Hook chỉ là lớp bảo vệ thứ hai, không thay thế cái này.
+5. Bật branch protection cho `main` + bắt buộc review. Hook chỉ là lớp bảo vệ thứ hai, không thay thế cái này.
 
 ## Dùng
 - Tương tác: trong repo đã clone, chạy `/jira-harness:ticket PROJ-123`.

@@ -1,0 +1,24 @@
+{
+  "name": "harness-ai",
+  "owner": {
+    "name": "khanhleFS"
+  },
+  "metadata": {
+    "description": "Bộ plugin harness cho Claude Code: workflow Jira ticket tự động, có guardrails, lock và verify độc lập."
+  },
+  "plugins": [
+    {
+      "name": "jira-harness",
+      "source": "./jira-harness",
+      "description": "Đọc Jira ticket, tự code, tự test, tự push branch ai/* và mở draft PR — có guardrails, lock theo ticket và verify độc lập.",
+      "version": "0.2.0",
+      "author": {
+        "name": "jira-harness contributors"
+      },
+      "license": "MIT",
+      "repository": "https://github.com/khanhleFS/HarnessAI",
+      "homepage": "https://github.com/khanhleFS/HarnessAI",
+      "keywords": ["jira", "automation", "pull-request", "workflow"]
+    }
+  ]
+}
