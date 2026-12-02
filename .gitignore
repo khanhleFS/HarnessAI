@@ -1,7 +1,7 @@
-# Python
-__pycache__/
-*.py[cod]
-.pytest_cache/
+# Node / TypeScript
+node_modules/
+lib/
+*.tsbuildinfo
 
 # Harness runtime artifacts
 runs/
@@ -9,6 +9,13 @@ runs/
 # Local env / secrets
 .env
 .env.*
+!.env.example
+!.env.sample
+
+# Python leftovers
+__pycache__/
+*.py[cod]
+.pytest_cache/
 
 # Editors / OS
 .idea/

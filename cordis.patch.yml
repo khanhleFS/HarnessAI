@@ -1,0 +1,13 @@
+- insert:
+    - id: jira-harness
+      name: dsh-jira-harness
+      config:
+        branchPrefix: ai/
+        requiredLabel: ai-ready
+        allowedTransitions:
+          - In Review
+        maxFixRounds: 3
+        lockTtlMinutes: 120
+        commentDedupe: true
+        allowCiEdit: false
+        allowOtherPr: false

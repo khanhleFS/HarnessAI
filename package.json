@@ -1,0 +1,85 @@
+{
+  "name": "dsh-jira-harness",
+  "version": "0.3.0",
+  "description": "DeepSeek Harness (dsh) plugin for automated Jira ticket workflows: read ticket, analyze spec, implement + test, verify independently, push ai/* branch, open draft PR, and update Jira — with monotonic security guardrails and per-ticket locks.",
+  "type": "module",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./cli": "./lib/cli.js"
+  },
+  "bin": {
+    "dsh-jira-harness": "./lib/cli.js"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    ".env.example",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/guard.test.ts tests/jira.test.ts tests/ticket-lock.test.ts tests/plugin.test.ts"
+  },
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "cordis",
+    "dsh-plugin",
+    "jira",
+    "automation",
+    "pull-request",
+    "workflow",
+    "guardrails"
+  ],
+  "author": {
+    "name": "khanhleFS"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/khanhleFS/HarnessAI.git"
+  },
+  "homepage": "https://github.com/khanhleFS/HarnessAI",
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": ">=4.0.0",
+    "@deepseek-ai/dsh-commands": ">=0.0.1-0",
+    "@deepseek-ai/dsh-skill": ">=0.0.1-0",
+    "@deepseek-ai/dsh-tools": ">=0.0.1-0",
+    "@deepseek-ai/schemastery": ">=3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-skill": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-commands": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/dsh-commands": "^0.0.1-rc.1",
+    "@deepseek-ai/dsh-skill": "^0.0.1-rc.1",
+    "@deepseek-ai/dsh-tools": "^0.0.1-rc.1",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}
