@@ -7,10 +7,16 @@ Follow the `jira-ticket-workflow` skill for conventions and limits. Work strictl
 stop at the first hard failure. Never skip the verification step.
 
 Settings: max fix rounds = env `HARNESS_MAX_FIX_ROUNDS` (default 3). Jira client:
-`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/jira.py`.
+`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/jira.py`. Verifier entry point:
+`bash ${CLAUDE_PLUGIN_ROOT}/scripts/verify.sh`. Lock:
+`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ticket_lock.py`.
 
 ## 0. Preflight
+- Acquire the ticket lock: `ticket_lock.py acquire $ARGUMENTS`. Exit 3 means another run owns this
+  ticket — stop and report the holder. Release it (`ticket_lock.py release $ARGUMENTS`) before you
+  stop on any path, including failures.
 - `git status --porcelain` must be empty and `gh auth status` must succeed. Otherwise stop and report.
+- Confirm the working directory is the one target repository for this ticket (one ticket = one repo).
 - Note the default branch (`git symbolic-ref refs/remotes/origin/HEAD`) and update it (`git fetch`, `git checkout <default> && git pull --ff-only`).
 
 ## 1. Read the ticket
@@ -34,16 +40,19 @@ Repeat up to max fix rounds:
 3. If verifier returns `PASS`, leave the loop. If `FAIL`, feed its report to the next round.
 
 ## 5a. On PASS
-- Review `git diff --stat` and `git diff`: remove stray files, debug code, unrelated changes.
+- `git status --porcelain`: remove build output, logs, debug leftovers and anything unrelated to the ticket.
+- `git add -A`, then review `git diff --cached` (the staged diff, not only `--stat`).
 - Commit: `[$ARGUMENTS] <imperative summary>` (small logical commits are fine).
 - `git push -u origin HEAD` (never force, never another branch).
-- `gh pr create --title "[$ARGUMENTS] <title>" --body "<body>"` where body = what changed, why,
+- `gh pr create --title "[$ARGUMENTS] <title>" --body "<body>" --draft` where body = what changed, why,
   how it maps to each acceptance criterion, test evidence from the verifier, and a link to the ticket.
 - `jira.py comment $ARGUMENTS "PR: <url> ..."` then `jira.py transition $ARGUMENTS "In Review"`.
+  Both commands are idempotent: a re-run does not duplicate the comment or fail on the transition.
 
 ## 5b. On FAIL after the last round
 - Do NOT open a PR. Post a Jira comment: what was tried, what still fails (key log lines), and what
   you think a human should look at. Leave the branch local. Do not transition the ticket.
 
 ## 6. Final report
-Print: ticket, branch, PR url or failure reason, rounds used, tests run and result.
+Release the ticket lock, then print: ticket, branch, PR url or failure reason, rounds used,
+tests run and result.

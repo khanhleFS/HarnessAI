@@ -1,23 +1,17 @@
-# Build output / dependencies
-backend/target/
-frontend/dist/
-frontend/node_modules/
-**/node_modules/
-data/*.mv.db
-data/*.trace.db
-data/*.lock.db
-data/*.log
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Harness runtime artifacts
+runs/
+
 # Local env / secrets
 .env
 .env.*
-!.env.example
 
-# Logs
-*.log
-
-# IDE / OS junk (machine specific, do not push)
+# Editors / OS
 .idea/
-*.iml
 .vscode/
-Thumbs.db
 .DS_Store
+Thumbs.db

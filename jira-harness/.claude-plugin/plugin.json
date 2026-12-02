@@ -1,7 +1,10 @@
 {
   "name": "jira-harness",
-  "version": "0.1.0",
-  "description": "Đọc Jira ticket, tự code, tự test, tự push branch ai/* và mở PR. Có guardrails cho team.",
+  "version": "0.2.0",
+  "description": "Đọc Jira ticket, tự code, tự test, tự push branch ai/* và mở draft PR. Có guardrails cho team.",
+  "author": {
+    "name": "jira-harness contributors"
+  },
   "keywords": ["jira", "automation", "pr", "harness"],
   "license": "MIT"
 }

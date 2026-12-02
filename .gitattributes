@@ -1,0 +1,7 @@
+# Keep the scripts byte-identical across Windows and Linux checkouts:
+# a CRLF shell script fails inside the container with "bad interpreter".
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf

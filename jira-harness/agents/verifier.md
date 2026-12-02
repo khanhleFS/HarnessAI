@@ -8,9 +8,11 @@ You independently verify the current working-tree change. You MUST NOT edit file
 Steps:
 1. Inspect `git status` and `git diff`. Flag: unrelated changes, debug leftovers, secrets, edited CI files,
    deleted/skipped/weakened tests.
-2. Detect and run the project's checks yourself (do not trust the implementer's claims): use the commands in
-   CLAUDE.md/README if present, else detect by build file (e.g. `mvn -B verify`, `./gradlew check`, `npm test`,
-   `pytest`). Include lint/typecheck if configured. Capture the exit codes and the key failing lines.
+2. Run the checks through the plugin's fixed entry point:
+   `bash ${CLAUDE_PLUGIN_ROOT}/scripts/verify.sh`.
+   Do not improvise other build/test commands. If it exits 2 (no known build file), fall back to the
+   commands documented in CLAUDE.md/README and say so in COMMANDS_RUN. Capture exit codes and the key
+   failing lines.
 3. Map each acceptance criterion to at least one test or observable check. Missing coverage = FAIL.
 
 Output exactly:
