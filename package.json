@@ -43,6 +43,8 @@
     "cordis.patch.yml",
     ".env.example",
     "README.md",
+    "GUIDELINES.md",
+    "ENV-SETUP.md",
     "LICENSE"
   ],
   "dsh": {
