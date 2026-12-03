@@ -11,6 +11,12 @@ import { collectRuntimeSecrets, redactSecrets } from './redact.ts';
 import { renderHeadlessTicketPrompt } from './skills.ts';
 import { acquireLock, currentHost, getLockStatus, isProcessAlive, releaseLock } from './ticket-lock.ts';
 import { verifyRepo } from './verify.ts';
+import {
+  cleanupTicketWorktree,
+  isWorktreeClean,
+  prepareTicketWorktree,
+  type TicketWorktreeResult,
+} from './worktree.ts';
 
 const USAGE = `Usage:
   dsh-jira-harness preflight <PROJ-123>
@@ -21,15 +27,16 @@ const USAGE = `Usage:
   dsh-jira-harness verify [repo-dir]
   dsh-jira-harness install-presets [dsh-home]
   dsh-jira-harness presets
-  dsh-jira-harness headless <PROJ-123> [--json]
+  dsh-jira-harness headless <PROJ-123> [--json] [--worktree]
 `;
 
 async function runHeadless(
   rawKey: string,
-  jsonOutput: boolean,
+  options: { jsonOutput: boolean; useWorktree: boolean },
   config: ResolvedHarnessConfig,
 ): Promise<number> {
   const key = validateKey(rawKey);
+  const { jsonOutput, useWorktree } = options;
 
   const existing = getLockStatus(key, { stateDir: config.stateDir });
   if (existing) {
@@ -63,21 +70,36 @@ async function runHeadless(
   const timeoutSec = Number.parseInt(process.env.HARNESS_TIMEOUT ?? '1800', 10);
   const timeoutMs = Number.isFinite(timeoutSec) && timeoutSec > 0 ? timeoutSec * 1000 : 1_800_000;
 
+  let worktree: TicketWorktreeResult | undefined;
+  let spawnCwd = process.cwd();
+  if (useWorktree) {
+    worktree = prepareTicketWorktree({
+      repoRoot: process.cwd(),
+      key,
+      stateDir: config.stateDir,
+      branchPrefix: config.branchPrefix,
+    });
+    spawnCwd = worktree.worktreePath;
+    console.error(
+      `[dsh-jira-harness] Using isolated worktree ${worktree.worktreePath} (branch ${worktree.branchName})`,
+    );
+  }
+
   return await new Promise<number>((resolve) => {
     const quotedCmd = [dshBin, ...dshArgs.map((arg) => (arg.includes(' ') ? `"${arg}"` : arg))].join(' ');
     const child =
       process.platform === 'win32'
         ? spawn('cmd.exe', ['/d', '/s', '/c', quotedCmd], {
-            cwd: process.cwd(),
+            cwd: spawnCwd,
             stdio: ['pipe', 'inherit', 'inherit'],
           })
         : spawn(dshBin, dshArgs, {
-            cwd: process.cwd(),
+            cwd: spawnCwd,
             stdio: ['pipe', 'inherit', 'inherit'],
           });
 
     let settled = false;
-    const cleanup = () => {
+    const cleanup = (exitCode?: number) => {
       clearTimeout(timer);
       process.off('SIGINT', onSignal);
       process.off('SIGTERM', onSignal);
@@ -85,6 +107,18 @@ async function runHeadless(
         const meta = getLockStatus(key, { stateDir: config.stateDir });
         if (meta?.pid === child.pid) {
           releaseLock(key, { stateDir: config.stateDir });
+        }
+      }
+      if (worktree && worktree.created && exitCode === 0) {
+        try {
+          if (isWorktreeClean(worktree.worktreePath)) {
+            cleanupTicketWorktree({
+              repoTopLevel: worktree.repoTopLevel,
+              worktreePath: worktree.worktreePath,
+            });
+          }
+        } catch {
+          // Leave worktree intact if cleanup inspection fails
         }
       }
     };
@@ -114,8 +148,9 @@ async function runHeadless(
     child.on('close', (code) => {
       if (settled) return;
       settled = true;
-      cleanup();
-      resolve(code ?? 1);
+      const finalCode = code ?? 1;
+      cleanup(finalCode);
+      resolve(finalCode);
     });
   });
 }
@@ -123,7 +158,8 @@ async function runHeadless(
 async function main(argv: string[]): Promise<number> {
   const dryRun = argv.includes('--dry-run');
   const jsonFlag = argv.includes('--json');
-  const args = argv.filter((arg) => arg !== '--dry-run' && arg !== '--json');
+  const useWorktree = argv.includes('--worktree');
+  const args = argv.filter((arg) => arg !== '--dry-run' && arg !== '--json' && arg !== '--worktree');
 
   if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
     console.log(USAGE);
@@ -210,7 +246,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (sub === 'headless' && args.length === 2) {
-    return await runHeadless(args[1]!, jsonFlag, config);
+    return await runHeadless(args[1]!, { jsonOutput: jsonFlag, useWorktree }, config);
   }
 
   console.error(USAGE);

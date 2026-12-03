@@ -23,6 +23,8 @@ export interface RoleSpec {
 }
 
 export const WRITE_FILE_TOOLS = [
+  'write',
+  'edit',
   'write_file',
   'edit_file',
   'multi_edit',
@@ -114,6 +116,36 @@ function baseName(raw: string): string {
   return idx >= 0 ? normalized.slice(idx + 1) : normalized;
 }
 
+const GIT_VALUE_FLAGS = new Set([
+  '-C',
+  '-c',
+  '--git-dir',
+  '--work-tree',
+  '--namespace',
+  '--config-env',
+]);
+
+function extractGitSubcommand(tokens: string[]): string | undefined {
+  let i = 1;
+  while (i < tokens.length) {
+    const tok = cleanToken(tokens[i]!);
+    if (!tok) {
+      i += 1;
+      continue;
+    }
+    if (GIT_VALUE_FLAGS.has(tok)) {
+      i += 2;
+      continue;
+    }
+    if (tok.startsWith('-')) {
+      i += 1;
+      continue;
+    }
+    return tok;
+  }
+  return undefined;
+}
+
 /**
  * Role-specific shell command check enforcing read-only / non-committing boundaries.
  */
@@ -131,7 +163,7 @@ export function checkRoleBashCommand(role: HarnessRoleKind, command: string): st
     const first = baseName(cleanToken(tokens[0]!));
 
     if (first === 'git') {
-      const sub = tokens.slice(1).map(cleanToken).find((t) => !t.startsWith('-'));
+      const sub = extractGitSubcommand(tokens);
       if (role === 'spec-analyst' || role === 'verifier') {
         if (sub && READONLY_BLOCKED_GIT_SUBCOMMANDS.has(sub)) {
           return `role '${role}' is read-only and cannot run 'git ${sub}'.`;
@@ -156,7 +188,12 @@ export function checkRoleBashCommand(role: HarnessRoleKind, command: string): st
       const rest = tokens.slice(1).map(cleanToken);
       if (
         rest[0] === 'pr' &&
-        (rest[1] === 'create' || rest[1] === 'edit' || rest[1] === 'comment' || rest[1] === 'ready')
+        (rest[1] === 'create' ||
+          rest[1] === 'edit' ||
+          rest[1] === 'comment' ||
+          rest[1] === 'ready' ||
+          rest[1] === 'merge' ||
+          rest[1] === 'close')
       ) {
         return `role '${role}' cannot run 'gh pr ${rest[1]}' (PR operations belong to the orchestrator).`;
       }
