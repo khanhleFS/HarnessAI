@@ -120,6 +120,26 @@ node /path/to/dsh-jira-harness/lib/cli.js headless PROJ-123 --json
 /path/to/dsh-jira-harness/scripts/run-headless.sh PROJ-123
 ```
 
+### Chạy trong Container Sandbox (Tầng 3 — OS Isolation)
+
+Chạy `dsh` + `dsh-jira-harness` bên trong container non-root (`node`) để cô lập `.env`, `~/.ssh`, `~/.aws` và tài nguyên máy chủ ở tầng hệ điều hành:
+
+```bash
+# Build image (một lần)
+docker build -t dsh-jira-harness:latest .
+
+# Linux / macOS
+./scripts/run-container.sh PROJ-123 /path/to/target-repo --env-file ./bot.env
+
+# Windows PowerShell
+.\scripts\run-container.ps1 -Key PROJ-123 -RepoPath D:\path\to\target-repo -EnvFile .\bot.env
+```
+
+Wrapper container áp dụng sẵn:
+- Chạy bằng user non-root `node`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit=256`, giới hạn `--memory` / `--cpus`.
+- Chỉ mount repo đích vào `/workspace`, tự động che (mask) file `.env` trong repo thành read-only rỗng, và **không** mount `~/.ssh`, `~/.aws`, `~/.npmrc` hay `~/.gitconfig`.
+- Chỉ truyền các biến môi trường bot tối thiểu theo allowlist (`DEEPSEEK_API_KEY`, `JIRA_*`, `GH_TOKEN`/`GITHUB_TOKEN`, `HARNESS_*`, `GIT_AUTHOR_*`, `GIT_COMMITTER_*`).
+
 ---
 
 ## Kiểm thử (Unit + Integration Tests với Cordis Runtime thật)
@@ -132,8 +152,10 @@ npm run build
 
 Bộ test kiểm tra:
 - **Monotonic Guard (`tests/guard.test.ts`)**: Toàn bộ bảng lệnh nguy hiểm/hợp lệ trên nhánh `ai/*` và `main`, đường dẫn Windows/POSIX, chặn đọc `.env` & SSH key nhưng cho phép `.env.example`.
-- **Jira Client (`tests/jira.test.ts`)**: Validate issue key, chống path traversal, flatten ADF, dedupe comment, idempotent transition.
-- **Ticket Lock (`tests/ticket-lock.test.ts`)**: Chu kỳ acquire/release, cô lập theo ticket, thu hồi stale lock, không ghi bẩn vào repo.
+- **Jira Client (`tests/jira.test.ts`)**: Validate issue key, chống path traversal, flatten ADF, dedupe comment, idempotent transition, redaction outbound comments.
+- **Ticket Lock (`tests/ticket-lock.test.ts`)**: Chu kỳ acquire/release, cô lập theo ticket, thu hồi stale lock và dead-PID lock, không ghi bẩn vào repo.
+- **Redaction, Config & Verify (`tests/redact-config-verify.test.ts`)**: Redact secret patterns, `sanitizeChildEnv()`, cô lập `.env` theo repo không mutate `process.env`, containment cho `verifyRepo()`.
+- **Agent Presets & Roles (`tests/presets.test.ts`)**: Kiểm tra 3 bundled presets (`jira-spec-analyst`, `jira-implementer`, `jira-verifier`), installer và quyền runtime từng role trong Cordis.
 - **Cordis Plugin Integration (`tests/plugin.test.ts`)**: Mount plugin thật vào `Context` của `@deepseek-ai/cordis` cùng `ToolRegistry`, `SkillService`, `CommandService` để xác nhận đầy đủ tools, skills, commands và guard hoạt động end-to-end.
 
 ---
