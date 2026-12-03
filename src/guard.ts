@@ -53,6 +53,7 @@ const GUARDED_CMD_WRITE_PATTERNS: readonly RegExp[] = [
 
 const SECRET_PATH_PATTERNS: readonly RegExp[] = [
   /(^|\/)\.env(\.|$)/i,
+  /(^|\/)\.credentials\.ya?ml$/i,
   /(^|\/)\.ssh\//i,
   /(^|\/)\.aws\//i,
   /(^|\/)\.npmrc$/i,
@@ -64,6 +65,7 @@ const SECRET_PATH_PATTERNS: readonly RegExp[] = [
 
 const SECRET_CMD_PATTERNS: readonly RegExp[] = [
   /(^|[\s/'"=(])\.env\b/i,
+  /(^|[\s/'"=(])\.credentials\.ya?ml\b/i,
   /(^|[\s/'"=(])\.ssh\//i,
   /(^|[\s/'"=(])\.aws\//i,
   /(^|[\s/'"=(])\.npmrc\b/i,

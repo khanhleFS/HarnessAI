@@ -39,6 +39,7 @@
     "agent-presets",
     "templates",
     "AGENTS.md",
+    "ENV-SETUP.md",
     "cordis.patch.yml",
     ".env.example",
     "README.md",

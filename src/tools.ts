@@ -5,6 +5,7 @@ import { createToolGuard } from './guard.ts';
 import { commentTicket, createTicket, getTicket, searchTickets, transitionTicket } from './jira.ts';
 import { runPreflight } from './preflight.ts';
 import { collectRuntimeSecrets, redactSecrets } from './redact.ts';
+import { createSecretsStore, type HarnessSecretsStore } from './secrets.ts';
 import { acquireLock, getLockStatus, releaseLock } from './ticket-lock.ts';
 import { verifyRepo } from './verify.ts';
 
@@ -25,14 +26,25 @@ function requireString(obj: Record<string, unknown>, key: string): string {
   return val;
 }
 
-export function registerHarnessTools(ctx: Context, pluginConfig: HarnessPluginConfig = {}): () => void {
+export function registerHarnessTools(
+  ctx: Context,
+  pluginConfig: HarnessPluginConfig = {},
+  secrets: HarnessSecretsStore = createSecretsStore(ctx),
+): () => void {
   const disposers: Array<() => void> = [];
+
+  const resolveForCwd = async (cwd: string) => {
+    const vaultToken = await secrets.getToken();
+    return resolveHarnessConfig(pluginConfig, cwd, process.env, { vaultToken });
+  };
 
   // 1. Monotonic security guard over shell, file-write, and secret file-read tools
   disposers.push(
     ctx.tools.guard(
       createToolGuard((cwd) => {
-        const resolved = resolveHarnessConfig(pluginConfig, cwd);
+        const resolved = resolveHarnessConfig(pluginConfig, cwd, process.env, {
+          vaultToken: secrets.getCachedToken(),
+        });
         return {
           branchPrefix: resolved.branchPrefix,
           allowCiEdit: resolved.allowCiEdit,
@@ -65,7 +77,7 @@ export function registerHarnessTools(ctx: Context, pluginConfig: HarnessPluginCo
         const args = (rawArgs ?? {}) as Record<string, unknown>;
         const key = requireString(args, 'key');
         const cwd = sessionCwdOf(exec.agent);
-        const resolved = resolveHarnessConfig(pluginConfig, cwd);
+        const resolved = await resolveForCwd(cwd);
         const ticket = await getTicket(key, resolved, { signal: exec.signal });
         return ticket.markdown;
       },
@@ -103,7 +115,7 @@ export function registerHarnessTools(ctx: Context, pluginConfig: HarnessPluginCo
         const key = requireString(args, 'key');
         const text = requireString(args, 'text');
         const cwd = sessionCwdOf(exec.agent);
-        const resolved = resolveHarnessConfig(pluginConfig, cwd);
+        const resolved = await resolveForCwd(cwd);
         const res = await commentTicket(key, text, resolved, {
           dryRun: args.dryRun === true,
           signal: exec.signal,
@@ -144,7 +156,7 @@ export function registerHarnessTools(ctx: Context, pluginConfig: HarnessPluginCo
         const key = requireString(args, 'key');
         const status = requireString(args, 'status');
         const cwd = sessionCwdOf(exec.agent);
-        const resolved = resolveHarnessConfig(pluginConfig, cwd);
+        const resolved = await resolveForCwd(cwd);
         const res = await transitionTicket(key, status, resolved, {
           dryRun: args.dryRun === true,
           signal: exec.signal,
@@ -181,7 +193,7 @@ export function registerHarnessTools(ctx: Context, pluginConfig: HarnessPluginCo
         const action = requireString(args, 'action');
         const key = requireString(args, 'key');
         const cwd = sessionCwdOf(exec.agent);
-        const resolved = resolveHarnessConfig(pluginConfig, cwd);
+        const resolved = await resolveForCwd(cwd);
         if (action === 'acquire') {
           const res = acquireLock(key, {
             stateDir: resolved.stateDir,
@@ -228,7 +240,7 @@ export function registerHarnessTools(ctx: Context, pluginConfig: HarnessPluginCo
         const sessionCwd = sessionCwdOf(exec.agent);
         const targetCwd =
           typeof args.cwd === 'string' && args.cwd.trim() ? args.cwd : sessionCwd;
-        const resolved = resolveHarnessConfig(pluginConfig, sessionCwd);
+        const resolved = await resolveForCwd(sessionCwd);
         const res = await verifyRepo(targetCwd, exec.signal, {
           allowedRoot: sessionCwd,
           extraSecrets: collectRuntimeSecrets(resolved),
@@ -261,7 +273,7 @@ export function registerHarnessTools(ctx: Context, pluginConfig: HarnessPluginCo
         const args = (rawArgs ?? {}) as Record<string, unknown>;
         const key = requireString(args, 'key');
         const cwd = sessionCwdOf(exec.agent);
-        const resolved = resolveHarnessConfig(pluginConfig, cwd);
+        const resolved = await resolveForCwd(cwd);
         const report = await runPreflight(key, resolved, cwd, exec.signal);
         return redactSecrets(report.formatted, collectRuntimeSecrets(resolved));
       },
@@ -309,7 +321,7 @@ export function registerHarnessTools(ctx: Context, pluginConfig: HarnessPluginCo
       async execute(rawArgs: unknown, exec: ToolRunContext) {
         const args = (rawArgs ?? {}) as Record<string, unknown>;
         const cwd = sessionCwdOf(exec.agent);
-        const resolved = resolveHarnessConfig(pluginConfig, cwd);
+        const resolved = await resolveForCwd(cwd);
         const res = await searchTickets(
           {
             jql: typeof args.jql === 'string' ? args.jql : undefined,
@@ -392,7 +404,7 @@ export function registerHarnessTools(ctx: Context, pluginConfig: HarnessPluginCo
         const summary = requireString(args, 'summary');
         const description = requireString(args, 'description');
         const cwd = sessionCwdOf(exec.agent);
-        const resolved = resolveHarnessConfig(pluginConfig, cwd);
+        const resolved = await resolveForCwd(cwd);
         const projectKey =
           typeof args.projectKey === 'string' && args.projectKey.trim()
             ? args.projectKey.trim()

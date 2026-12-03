@@ -243,4 +243,11 @@ describe('dsh-jira-harness Cordis integration', () => {
     assert.match(String(verifyOutside.value), /STATUS: FAIL/);
     assert.match(String(verifyOutside.value), /outside active repository root/);
   });
+
+  it('registers /jira-auth command with recordInput: false so tokens never enter session logs', () => {
+    const fakeAgent = {} as Parameters<typeof ctx.commands.find>[0];
+    const jiraAuthCmd = ctx.commands.find(fakeAgent, 'jira-auth');
+    assert.ok(jiraAuthCmd);
+    assert.equal(jiraAuthCmd.recordInput, false);
+  });
 });

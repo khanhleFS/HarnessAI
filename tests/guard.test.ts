@@ -129,6 +129,8 @@ describe('dsh-jira-harness security guard', () => {
       '.env.local',
       '.claude/settings.local.json',
       '.dsh/config.yml',
+      '.dsh/.credentials.yaml',
+      'C:\\Users\\user\\.dsh\\.credentials.yml',
       'src/guard.ts',
       'cordis.patch.yml',
       'cordis.dev.patch.yml',

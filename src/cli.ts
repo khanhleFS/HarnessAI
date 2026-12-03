@@ -4,10 +4,11 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveHarnessConfig, type ResolvedHarnessConfig } from './config.ts';
-import { commentTicket, createTicket, getTicket, searchTickets, transitionTicket, validateKey } from './jira.ts';
+import { commentTicket, createTicket, getTicket, resolveBaseUrl, searchTickets, transitionTicket, validateKey } from './jira.ts';
 import { runPreflight } from './preflight.ts';
 import { installAgentPresets, listBundledPresets } from './presets.ts';
 import { collectRuntimeSecrets, redactSecrets } from './redact.ts';
+import { resolveUserEnvPath, writeUserEnvEntries } from './secrets.ts';
 import { renderHeadlessTicketPrompt } from './skills.ts';
 import { acquireLock, currentHost, getLockStatus, isProcessAlive, releaseLock } from './ticket-lock.ts';
 import { verifyRepo } from './verify.ts';
@@ -19,6 +20,9 @@ import {
 } from './worktree.ts';
 
 const USAGE = `Usage:
+  dsh-jira-harness auth status
+  dsh-jira-harness auth set <https://site.atlassian.net> <email> <api-token|->
+  dsh-jira-harness auth clear
   dsh-jira-harness preflight <PROJ-123>
   dsh-jira-harness jira get <PROJ-123>
   dsh-jira-harness jira comment <PROJ-123> <text|-> [--dry-run]
@@ -224,6 +228,49 @@ async function main(argv: string[]): Promise<number> {
 
   const config = resolveHarnessConfig({}, process.cwd());
   const sub = args[0];
+
+  if (sub === 'auth') {
+    const action = args[1] || 'status';
+    if (action === 'status' && args.length <= 2) {
+      console.log(`Jira Base URL : ${config.jiraBaseUrl || '(not set)'}`);
+      console.log(`Jira Email    : ${config.jiraEmail || '(not set)'}`);
+      console.log(
+        `API Token     : ${config.jiraApiToken ? `configured (source: ${config.tokenSource})` : '(not set)'}`,
+      );
+      console.log(`User Env File : ${resolveUserEnvPath()}`);
+      if (config.ignoredRepoSecretKeys.length > 0) {
+        console.warn(
+          `Warning       : Ignored [${config.ignoredRepoSecretKeys.join(', ')}] inside ${process.cwd()}/.env (move secrets out of target repos).`,
+        );
+      }
+      return 0;
+    }
+    if (action === 'set' && args.length === 5) {
+      const validatedUrl = resolveBaseUrl({ jiraBaseUrl: args[2]!, allowHttp: config.allowHttp });
+      const email = args[3]!.trim();
+      if (!/^[^\s@]+@[^\s@]+$/.test(email)) {
+        throw new Error(`Invalid email address: ${email}`);
+      }
+      const token = (args[4] === '-' ? readFileSync(0, 'utf8') : args[4]!).trim();
+      if (!token) {
+        throw new Error('Jira API token cannot be empty');
+      }
+      const envFile = writeUserEnvEntries({
+        JIRA_BASE_URL: validatedUrl,
+        JIRA_EMAIL: email,
+        JIRA_API_TOKEN: token,
+      });
+      console.log(`Saved Jira credentials outside target repos -> ${envFile}`);
+      return 0;
+    }
+    if (action === 'clear' && args.length === 2) {
+      const envFile = writeUserEnvEntries({ JIRA_API_TOKEN: null });
+      console.log(`Cleared JIRA_API_TOKEN from ${envFile}`);
+      return 0;
+    }
+    console.error(USAGE);
+    return 2;
+  }
 
   if (sub === 'preflight' && args.length === 2) {
     const report = await runPreflight(args[1]!, config, process.cwd());

@@ -29,7 +29,8 @@ node lib/cli.js verify
 | Đường dẫn | Vai trò |
 |---|---|
 | `src/index.ts` | Entry point Cordis chính (`name`, `inject`, `Config`, `apply`) |
-| `src/config.ts` | Schema `@deepseek-ai/schemastery` + đọc `.env` & biến môi trường |
+| `src/config.ts` | Schema `@deepseek-ai/schemastery` + parser `.env` thuần (`parseDotenvFile` không chạm `process.env`) + tách `~/.dsh-jira-harness/.env` khỏi `<repo>/.env` |
+| `src/secrets.ts` | Kết nối kho mã hóa `ctx.get('credentials')` của DSH (`dsh-jira-harness/jira-token`) và quản lý `~/.dsh-jira-harness/.env` (`0o600`) |
 | `src/tools.ts` | Đăng ký 8 native DSH tools (`jira_get`, `jira_search`, `jira_create`, `jira_comment`, `jira_transition`, `ticket_lock`, `verify_repo`, `jira_preflight`) + global monotonic guard |
 | `src/guard.ts` | Global monotonic `ToolGuard` chặn push/commit nhánh bảo vệ, đọc `.env`/SSH key, sửa CI/guard/preset, `gh pr merge`, `gh api` ghi, `curl\|sh` |
 | `src/skills.ts` | Loader đọc frontmatter + nội dung từ `skills/*/SKILL.md` và đăng ký vào `ctx.skills` |

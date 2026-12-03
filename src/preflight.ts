@@ -64,15 +64,31 @@ export async function runPreflight(
   record('PASS', 'node runtime', `${process.version} (${process.platform}/${process.arch})`);
 
   // 1. Environment / config check
+  if (config.ignoredRepoSecretKeys && config.ignoredRepoSecretKeys.length > 0) {
+    record(
+      'WARN',
+      'repo .env secret',
+      `ignored [${config.ignoredRepoSecretKeys.join(', ')}] inside target repo .env — move secrets to ~/.dsh-jira-harness/.env or run '/jira-auth set' (see ENV-SETUP.md)`,
+    );
+  }
+
   const missing: string[] = [];
   if (!config.jiraBaseUrl) missing.push('JIRA_BASE_URL');
   if (!config.jiraEmail) missing.push('JIRA_EMAIL');
   if (!config.jiraApiToken) missing.push('JIRA_API_TOKEN');
 
   if (missing.length > 0) {
-    record('FAIL', 'env', `missing ${missing.join(', ')} (see .env.example or cordis.patch.yml)`);
+    record(
+      'FAIL',
+      'env',
+      `missing ${missing.join(', ')} (run '/jira-auth set <url> <email> <token>' in DSH or 'dsh-jira-harness auth set ...'; see ENV-SETUP.md)`,
+    );
   } else {
-    record('PASS', 'env', 'JIRA_BASE_URL / JIRA_EMAIL / JIRA_API_TOKEN are set');
+    record(
+      'PASS',
+      'env',
+      `JIRA_BASE_URL / JIRA_EMAIL / JIRA_API_TOKEN are set (token source: ${config.tokenSource ?? 'configured'})`,
+    );
     try {
       const parsed = new URL(config.jiraBaseUrl);
       if (parsed.protocol !== 'https:') {

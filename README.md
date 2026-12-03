@@ -70,26 +70,29 @@ Chỉnh đường dẫn tuyệt đối trong `cordis.dev.patch.yml` nếu cần,
 npx @deepseek-ai/dsh web --patch ./cordis.dev.patch.yml
 ```
 
-### 4. Cấu hình Biến môi trường (`.env` hoặc `cordis.patch.yml`)
+### 4. Cấu hình Kết nối Jira An toàn (Ngoài Repo Đích — xem chi tiết tại [`ENV-SETUP.md`](./ENV-SETUP.md))
 
-Sao chép `.env.example` sang `.env` tại thư mục repo đích (luôn dùng **bot/service account** quyền tối thiểu):
+Để chống lộ khóa qua tiến trình chạy test, **`JIRA_API_TOKEN` được lưu bên ngoài mọi thư mục repo dự án đích** (nếu đặt nhầm trong `<repo-đích>/.env`, plugin sẽ tự động bỏ qua và cảnh báo khi chạy `/preflight`):
+
+```text
+# Cách 1 (Trong DSH Desktop — lưu vào kho mã hóa DSH, không ghi lịch sử chat):
+/jira-auth set https://yourco.atlassian.net bot@yourco.com <JIRA_API_TOKEN>
+/jira-auth status
+```
+
+```bash
+# Cách 2 (Từ Terminal / CLI — lưu vào ~/.dsh-jira-harness/.env với quyền 0600):
+node lib/cli.js auth set https://yourco.atlassian.net bot@yourco.com <JIRA_API_TOKEN>
+```
+
+Ở từng repo dự án đích (`<repo-đích>/.env`), bạn chỉ cần đặt các quy tắc **không nhạy cảm** (nếu muốn ghi đè mặc định):
 
 ```dotenv
-DEEPSEEK_API_KEY=sk-...
-
-JIRA_BASE_URL=https://yourco.atlassian.net
-JIRA_EMAIL=bot@yourco.com
-JIRA_API_TOKEN=...
-
-# Tuỳ chọn
+JIRA_DEFAULT_PROJECT=KAN
 JIRA_REQUIRED_LABEL=ai-ready
 JIRA_ALLOWED_TRANSITIONS=In Review
 HARNESS_MAX_FIX_ROUNDS=3
-HARNESS_BRANCH_PREFIX=ai/
-HARNESS_LOCK_TTL_MINUTES=120
 ```
-
-Hoặc cấu hình trực tiếp dưới mục `config` của `dsh-jira-harness` trong `cordis.patch.yml`.
 
 ---
 
