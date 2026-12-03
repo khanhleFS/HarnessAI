@@ -15,10 +15,12 @@ import dshJiraHarness from '../src/index.ts';
 describe('dsh-jira-harness Cordis integration', () => {
   let ctx: Context;
   let aiRepo = '';
+  let outsideRepo = '';
   let stateDir = '';
 
   before(async () => {
     aiRepo = mkdtempSync(path.join(os.tmpdir(), 'dsh-plugin-repo-'));
+    outsideRepo = mkdtempSync(path.join(os.tmpdir(), 'dsh-plugin-outside-'));
     stateDir = mkdtempSync(path.join(os.tmpdir(), 'dsh-plugin-locks-'));
     execFileSync('git', ['init', '-q', '-b', 'ai/PROJ-99-test'], { cwd: aiRepo });
 
@@ -28,7 +30,7 @@ describe('dsh-jira-harness Cordis integration', () => {
     await ctx.plugin(SkillService);
     await ctx.plugin(CommandService);
 
-    // Register a dummy `bash` tool so we can test `ctx.tools.guard` end-to-end through ToolRegistry
+    // Register dummy `bash`, `read`, and `write` tools so we can test `ctx.tools.guard` end-to-end
     ctx.tools.register(
       defineTool({
         name: 'bash',
@@ -46,6 +48,34 @@ describe('dsh-jira-harness Cordis integration', () => {
         },
       }),
     );
+    ctx.tools.register(
+      defineTool({
+        name: 'read',
+        description: 'Dummy read tool for testing monotonic guard.',
+        parameters: { path: { type: 'string', required: true } },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          return `read: ${args.path}`;
+        },
+      }),
+    );
+    ctx.tools.register(
+      defineTool({
+        name: 'write',
+        description: 'Dummy write tool for testing monotonic guard.',
+        parameters: { path: { type: 'string', required: true } },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
+        async execute(args) {
+          return `wrote: ${args.path}`;
+        },
+      }),
+    );
 
     await ctx.plugin(dshJiraHarness, {
       stateDir,
@@ -56,6 +86,7 @@ describe('dsh-jira-harness Cordis integration', () => {
 
   after(() => {
     rmSync(aiRepo, { recursive: true, force: true });
+    rmSync(outsideRepo, { recursive: true, force: true });
     rmSync(stateDir, { recursive: true, force: true });
   });
 
@@ -146,5 +177,52 @@ describe('dsh-jira-harness Cordis integration', () => {
 
     const loadedTicket = await ctx.skills.get('ticket');
     assert.ok(loadedTicket?.content.includes('ticket_lock'));
+  });
+
+  it('guards lowercase read/write tools and scopes verify_repo to active repo', async () => {
+    const signal = new AbortController().signal;
+
+    const blockedRead = await ctx.tools.execute({
+      callId: 'call-read-1' as CallId,
+      name: 'read',
+      arguments: { path: '.env' },
+      signal,
+    });
+    assert.equal(blockedRead.isError, true);
+    assert.match(blockedRead.error.message, /BLOCKED/);
+
+    const allowedRead = await ctx.tools.execute({
+      callId: 'call-read-2' as CallId,
+      name: 'read',
+      arguments: { path: '.env.example' },
+      signal,
+    });
+    assert.equal(allowedRead.isError, false);
+
+    const blockedWrite = await ctx.tools.execute({
+      callId: 'call-write-1' as CallId,
+      name: 'write',
+      arguments: { path: '.github/workflows/ci.yml' },
+      signal,
+    });
+    assert.equal(blockedWrite.isError, true);
+
+    const allowedWrite = await ctx.tools.execute({
+      callId: 'call-write-2' as CallId,
+      name: 'write',
+      arguments: { path: 'src/ok.ts' },
+      signal,
+    });
+    assert.equal(allowedWrite.isError, false);
+
+    const verifyOutside = await ctx.tools.execute({
+      callId: 'call-verify-1' as CallId,
+      name: 'verify_repo',
+      arguments: { cwd: outsideRepo },
+      signal,
+    });
+    assert.equal(verifyOutside.isError, false);
+    assert.match(String(verifyOutside.value), /STATUS: FAIL/);
+    assert.match(String(verifyOutside.value), /outside active repository root/);
   });
 });
