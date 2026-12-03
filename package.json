@@ -11,6 +11,10 @@
       "default": "./lib/index.js"
     },
     "./cli": "./lib/cli.js",
+    "./roles/prd-planner": {
+      "types": "./lib/roles/prd-planner.d.ts",
+      "default": "./lib/roles/prd-planner.js"
+    },
     "./roles/spec-analyst": {
       "types": "./lib/roles/spec-analyst.d.ts",
       "default": "./lib/roles/spec-analyst.js"

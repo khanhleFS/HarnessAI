@@ -1,0 +1,4 @@
+name: Jira PRD Planner
+description: Read-only PRD decomposition planner — reads PRD documents, codebase structure, and existing Jira backlog to split work into small, ordered, testable Jira tickets without editing files or mutating Jira.
+order: 39
+

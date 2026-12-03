@@ -11,3 +11,190 @@
         commentDedupe: true
         allowCiEdit: false
         allowOtherPr: false
+    - id: tool-jira-delegate
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: spawn
+        toolName: jira_delegate
+        maxDepth: 1
+        allowedAgentPresets:
+          - jira-prd-planner
+          - jira-spec-analyst
+          - jira-implementer
+          - jira-verifier
+    - id: preset-jira-prd-planner
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: jira-prd-planner
+        name: 'Jira PRD Planner'
+        description: 'Read-only PRD decomposition planner — reads PRD documents, codebase structure, and existing Jira backlog to split work into small, ordered, testable Jira tickets without editing files or mutating Jira.'
+        order: 39
+        plugins:
+          - id: jira-role-prd-planner
+            name: dsh-jira-harness/roles/prd-planner
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: false
+              edit: false
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+    - id: preset-jira-spec-analyst
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: jira-spec-analyst
+        name: 'Jira Spec Analyst'
+        description: 'Read-only Jira ticket specification analyst — inspects repository and ticket requirements without modifying files, git state, or Jira.'
+        order: 40
+        plugins:
+          - id: jira-role-spec-analyst
+            name: dsh-jira-harness/roles/spec-analyst
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: false
+              edit: false
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+    - id: preset-jira-implementer
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: jira-implementer
+        name: 'Jira Implementer'
+        description: 'Focused implementation and test-authoring subagent — edits code and tests on ai/* branches while blocking git commit/push, PR creation, and Jira mutations.'
+        order: 41
+        plugins:
+          - id: jira-role-implementer
+            name: dsh-jira-harness/roles/implementer
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: true
+              edit: true
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+    - id: preset-jira-verifier
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: jira-verifier
+        name: 'Jira Verifier'
+        description: 'Independent read-only verification subagent — inspects git diff, runs verify_repo, checks test coverage per acceptance criterion, and cannot edit files.'
+        order: 42
+        plugins:
+          - id: jira-role-verifier
+            name: dsh-jira-harness/roles/verifier
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: false
+              edit: false
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'

@@ -86,6 +86,9 @@ const GIT_BOOL_FLAGS = new Set(['--no-pager', '-p', '--paginate', '--literal-pat
 const SHELL_TOOL_NAMES = new Set([
   'bash',
   'Bash',
+  'pwsh',
+  'powershell',
+  'PowerShell',
   'shell',
   'sh',
   'exec',

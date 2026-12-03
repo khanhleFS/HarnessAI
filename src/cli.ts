@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveHarnessConfig, type ResolvedHarnessConfig } from './config.ts';
-import { commentTicket, getTicket, transitionTicket, validateKey } from './jira.ts';
+import { commentTicket, createTicket, getTicket, searchTickets, transitionTicket, validateKey } from './jira.ts';
 import { runPreflight } from './preflight.ts';
 import { installAgentPresets, listBundledPresets } from './presets.ts';
 import { collectRuntimeSecrets, redactSecrets } from './redact.ts';
@@ -23,12 +23,53 @@ const USAGE = `Usage:
   dsh-jira-harness jira get <PROJ-123>
   dsh-jira-harness jira comment <PROJ-123> <text|-> [--dry-run]
   dsh-jira-harness jira transition <PROJ-123> <status> [--dry-run]
+  dsh-jira-harness jira search [--project <PROJ>] [--status "To Do"] [--label ai-ready] [--unblocked] [--jql "..."] [--limit 20]
+  dsh-jira-harness jira create --project <PROJ> --summary "..." --description "..." [--type Task] [--parent EPIC-1] [--blocked-by K1,K2] [--no-dedupe] [--no-required-label] [--dry-run]
   dsh-jira-harness lock <acquire|release|status> <PROJ-123>
   dsh-jira-harness verify [repo-dir]
   dsh-jira-harness install-presets [dsh-home]
   dsh-jira-harness presets
   dsh-jira-harness headless <PROJ-123> [--json] [--worktree]
+  dsh-jira-harness loop [PROJECT] [--max 5] [--status "To Do"] [--json] [--worktree] [--dry-run]
 `;
+
+interface ParsedCliFlags {
+  values: Map<string, string>;
+  booleans: Set<string>;
+  positionals: string[];
+}
+
+function parseCliArgs(argv: string[], valueFlags: ReadonlySet<string>): ParsedCliFlags {
+  const values = new Map<string, string>();
+  const booleans = new Set<string>();
+  const positionals: string[] = [];
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i]!;
+    if (!token.startsWith('--')) {
+      positionals.push(token);
+      continue;
+    }
+    const eqIndex = token.indexOf('=');
+    if (eqIndex > 2) {
+      const flagName = token.slice(0, eqIndex);
+      values.set(flagName, token.slice(eqIndex + 1));
+      continue;
+    }
+    if (valueFlags.has(token)) {
+      const next = argv[i + 1];
+      if (next === undefined) {
+        throw new Error(`Flag '${token}' requires a value`);
+      }
+      values.set(token, next);
+      i += 1;
+      continue;
+    }
+    booleans.add(token);
+  }
+
+  return { values, booleans, positionals };
+}
 
 async function runHeadless(
   rawKey: string,
@@ -156,12 +197,27 @@ async function runHeadless(
 }
 
 async function main(argv: string[]): Promise<number> {
-  const dryRun = argv.includes('--dry-run');
-  const jsonFlag = argv.includes('--json');
-  const useWorktree = argv.includes('--worktree');
-  const args = argv.filter((arg) => arg !== '--dry-run' && arg !== '--json' && arg !== '--worktree');
+  const valueFlags = new Set([
+    '--project',
+    '--status',
+    '--label',
+    '--jql',
+    '--limit',
+    '--summary',
+    '--description',
+    '--type',
+    '--parent',
+    '--blocked-by',
+    '--priority',
+    '--max',
+  ]);
+  const parsed = parseCliArgs(argv, valueFlags);
+  const dryRun = parsed.booleans.has('--dry-run');
+  const jsonFlag = parsed.booleans.has('--json');
+  const useWorktree = parsed.booleans.has('--worktree');
+  const args = parsed.positionals;
 
-  if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
+  if (args.length === 0 || argv.includes('--help') || argv.includes('-h')) {
     console.log(USAGE);
     return 0;
   }
@@ -191,6 +247,63 @@ async function main(argv: string[]): Promise<number> {
     if (action === 'transition' && args.length === 4) {
       const res = await transitionTicket(args[2]!, args[3]!, config, { dryRun });
       console.log(res.message);
+      return 0;
+    }
+    if (action === 'search' && args.length === 2) {
+      const limitRaw = parsed.values.get('--limit');
+      const maxResults = limitRaw !== undefined ? Number.parseInt(limitRaw, 10) : undefined;
+      const res = await searchTickets(
+        {
+          jql: parsed.values.get('--jql'),
+          projectKey: parsed.values.get('--project'),
+          label: parsed.values.get('--label'),
+          status: parsed.values.get('--status'),
+          onlyUnblocked: parsed.booleans.has('--unblocked'),
+          maxResults: Number.isFinite(maxResults) ? maxResults : undefined,
+        },
+        config,
+      );
+      if (jsonFlag) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        console.log(res.markdown);
+      }
+      return 0;
+    }
+    if (action === 'create' && args.length === 2) {
+      const projectKey = parsed.values.get('--project') ?? config.defaultProject;
+      const summary = parsed.values.get('--summary') ?? '';
+      const rawDesc = parsed.values.get('--description') ?? '';
+      const description = rawDesc === '-' ? readFileSync(0, 'utf8') : rawDesc;
+      const blockedByRaw = parsed.values.get('--blocked-by');
+      const blockedByKeys = blockedByRaw
+        ? blockedByRaw.split(',').map((s) => s.trim()).filter(Boolean)
+        : undefined;
+      const labelsRaw = parsed.values.get('--label');
+      const labels = labelsRaw
+        ? labelsRaw.split(',').map((s) => s.trim()).filter(Boolean)
+        : undefined;
+      const res = await createTicket(
+        {
+          projectKey,
+          summary,
+          description,
+          issueType: parsed.values.get('--type'),
+          labels,
+          attachRequiredLabel: !parsed.booleans.has('--no-required-label'),
+          parentKey: parsed.values.get('--parent'),
+          blockedByKeys,
+          priority: parsed.values.get('--priority'),
+          dedupe: !parsed.booleans.has('--no-dedupe'),
+        },
+        config,
+        { dryRun },
+      );
+      if (jsonFlag) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        console.log(res.message);
+      }
       return 0;
     }
     console.error(USAGE);
@@ -247,6 +360,52 @@ async function main(argv: string[]): Promise<number> {
 
   if (sub === 'headless' && args.length === 2) {
     return await runHeadless(args[1]!, { jsonOutput: jsonFlag, useWorktree }, config);
+  }
+
+  if (sub === 'loop' && (args.length === 1 || args.length === 2)) {
+    const projectKey = args[1] ?? config.defaultProject;
+    const maxRaw = parsed.values.get('--max');
+    const parsedMax = maxRaw !== undefined ? Number.parseInt(maxRaw, 10) : 5;
+    const maxTickets = Math.max(1, Math.min(20, Number.isFinite(parsedMax) ? parsedMax : 5));
+    const statusFilter = parsed.values.get('--status') ?? 'To Do';
+
+    const queue = await searchTickets(
+      {
+        projectKey,
+        status: statusFilter,
+        onlyUnblocked: true,
+        maxResults: maxTickets,
+      },
+      config,
+    );
+
+    if (dryRun) {
+      console.log(`Ready queue (${queue.issues.length} issue(s) for JQL: ${queue.jql}):`);
+      console.log(queue.markdown);
+      return 0;
+    }
+
+    if (queue.issues.length === 0) {
+      console.log(`No unblocked issues found for JQL: ${queue.jql}`);
+      return 0;
+    }
+
+    let hardFailure = false;
+    const results: Array<{ key: string; exitCode: number }> = [];
+    for (const issue of queue.issues) {
+      console.error(`[dsh-jira-harness loop] Starting ${issue.key}: ${issue.summary}`);
+      const code = await runHeadless(issue.key, { jsonOutput: jsonFlag, useWorktree }, config);
+      results.push({ key: issue.key, exitCode: code });
+      if (code !== 0 && code !== 3) {
+        hardFailure = true;
+      }
+    }
+
+    console.log('Loop summary:');
+    for (const entry of results) {
+      console.log(`- ${entry.key}: exit ${entry.exitCode}`);
+    }
+    return hardFailure ? 1 : 0;
   }
 
   console.error(USAGE);

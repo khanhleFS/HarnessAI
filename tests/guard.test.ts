@@ -156,6 +156,8 @@ describe('dsh-jira-harness security guard', () => {
   it('evaluates DSH native tool calls (bash, write, edit, read, write_file, edit_file, read_file)', () => {
     assert.ok(evaluateToolCall('bash', { command: 'git push origin main' }, aiRepo));
     assert.equal(evaluateToolCall('bash', { command: 'git status' }, aiRepo), undefined);
+    assert.ok(evaluateToolCall('pwsh', { command: 'git push origin main' }, aiRepo));
+    assert.equal(evaluateToolCall('pwsh', { command: 'git status' }, aiRepo), undefined);
 
     assert.ok(evaluateToolCall('write_file', { path: '.env' }, aiRepo));
     assert.ok(evaluateToolCall('write', { path: '.env' }, aiRepo));

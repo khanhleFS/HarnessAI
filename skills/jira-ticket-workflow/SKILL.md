@@ -1,7 +1,7 @@
 ---
 name: jira-ticket-workflow
-description: Quy ước, giới hạn an toàn, cách đặt tên branch/commit/PR, xử lý dữ liệu không tin cậy và phân tách 3 Agent Presets (jira-spec-analyst, jira-implementer, jira-verifier) khi làm Jira ticket tự động trên DeepSeek Harness.
-when-to-use: Tự động nạp khi xử lý Jira ticket, tạo nhánh ai/*, mở draft PR hoặc sửa PR theo review comments.
+description: Quy ước, giới hạn an toàn, cách đặt tên branch/commit/PR, xử lý dữ liệu không tin cậy và phân tách 4 Agent Presets (jira-prd-planner, jira-spec-analyst, jira-implementer, jira-verifier) khi phân rã PRD và làm Jira ticket tự động trên DeepSeek Harness.
+when-to-use: Tự động nạp khi phân rã PRD (/plan-prd), chạy backlog (/run-backlog), xử lý Jira ticket (/ticket), tạo nhánh ai/*, mở draft PR hoặc sửa PR theo review comments.
 disable-model-invocation: false
 user-invocable: false
 ---
@@ -23,9 +23,10 @@ user-invocable: false
 - Chạy kiểm tra dự án thông qua tool cố định `verify_repo`; chỉ fallback sang lệnh ghi trong `AGENTS.md`/`README.md` của repo đích khi `verify_repo` trả về `STATUS: NO_BUILD_FILE`.
 
 ## Role Separation via DSH Agent Presets
-Khi tool `subagent` khả dụng trong profile DeepSeek Harness, **bắt buộc** ủy quyền cho 3 Agent Presets chuyên biệt (đã khóa cứng quyền bằng `ctx.tools.restrict` và scoped `ctx.tools.guard`):
+Khi tool `subagent` / `jira_delegate` khả dụng trong profile DeepSeek Harness, **bắt buộc** ủy quyền cho 4 Agent Presets chuyên biệt (đã khóa cứng quyền bằng `ctx.tools.restrict` và scoped `ctx.tools.guard`):
+0. **`jira-prd-planner` (READ-ONLY Preset — dùng trong `/plan-prd`)**: Bị chặn toàn bộ quyền sửa file, lệnh shell ghi và quyền sửa/tạo Jira (`jira_create`/`jira_comment`/`jira_transition`/`ticket_lock`). Đọc PRD + codebase + backlog hiện có (`jira_search`) để chia nhỏ thành danh sách ticket có thứ tự phụ thuộc và Acceptance Criteria cho con người duyệt trước khi Orchestrator gọi `jira_create`.
 1. **`jira-spec-analyst` (READ-ONLY Preset)**: Bị chặn toàn bộ quyền sửa file, lệnh shell ghi và quyền sửa Jira/lock. Đọc `AGENTS.md`/`README.md`, build config và vùng mã liên quan, trả về `STATUS: NEEDS_CLARIFICATION` hoặc `STATUS: READY`.
-2. **`jira-implementer` (Code & Test Preset)**: Được phép đọc/ghi code & test trên nhánh `{{branchPrefix}}*`, nhưng bị khóa quyền `git commit`, `git push`, `gh pr create`, `jira_comment`, `jira_transition`, `ticket_lock`.
+2. **`jira-implementer` (Code & Test Preset)**: Được phép đọc/ghi code & test trên nhánh `{{branchPrefix}}*`, nhưng bị khóa quyền `git commit`, `git push`, `gh pr create`, `jira_create`, `jira_comment`, `jira_transition`, `ticket_lock`.
 3. **`jira-verifier` (Independent Read-Only Verifier Preset)**: Bị khóa toàn bộ quyền sửa file và git write; chỉ được đọc `git status` / `git diff` và chạy `verify_repo`, đối chiếu từng Acceptance Criterion với test cụ thể để trả về `VERDICT: PASS | FAIL`.
 
 ## Ask Instead of Guessing

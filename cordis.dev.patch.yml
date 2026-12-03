@@ -1,6 +1,6 @@
 - insert:
     - id: jira-harness
-      name: D:/Harness/src/index.ts
+      name: D:/project-coding-files/github/HarnessAI/src/index.ts
       config:
         branchPrefix: ai/
         requiredLabel: ai-ready

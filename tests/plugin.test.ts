@@ -90,12 +90,14 @@ describe('dsh-jira-harness Cordis integration', () => {
     rmSync(stateDir, { recursive: true, force: true });
   });
 
-  it('registers all 6 harness tools into ctx.tools', () => {
+  it('registers all 8 harness tools into ctx.tools', () => {
     const names = ctx.tools.schemas().map((schema) => schema.name);
     for (const expected of [
       'jira_get',
       'jira_comment',
       'jira_transition',
+      'jira_search',
+      'jira_create',
       'ticket_lock',
       'verify_repo',
       'jira_preflight',
@@ -175,8 +177,24 @@ describe('dsh-jira-harness Cordis integration', () => {
     assert.equal(fixReview.invocation.modelInvocable, false);
     assert.equal(fixReview.invocation.userInvocable, true);
 
+    const planPrd = byName.get('plan-prd');
+    assert.ok(planPrd);
+    assert.equal(planPrd.invocation.modelInvocable, false);
+    assert.equal(planPrd.invocation.userInvocable, true);
+
+    const runBacklog = byName.get('run-backlog');
+    assert.ok(runBacklog);
+    assert.equal(runBacklog.invocation.modelInvocable, false);
+    assert.equal(runBacklog.invocation.userInvocable, true);
+
     const loadedTicket = await ctx.skills.get('ticket');
     assert.ok(loadedTicket?.content.includes('ticket_lock'));
+
+    const loadedPlanPrd = await ctx.skills.get('plan-prd');
+    assert.ok(loadedPlanPrd?.content.includes('jira_create'));
+
+    const loadedRunBacklog = await ctx.skills.get('run-backlog');
+    assert.ok(loadedRunBacklog?.content.includes('jira_search'));
   });
 
   it('guards lowercase read/write tools and scopes verify_repo to active repo', async () => {

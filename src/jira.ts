@@ -2,6 +2,7 @@ import type { ResolvedHarnessConfig } from './config.ts';
 import { collectRuntimeSecrets, redactSecrets } from './redact.ts';
 
 export const JIRA_KEY_RE = /^[A-Z][A-Z0-9_]*-[0-9]+$/;
+export const JIRA_PROJECT_KEY_RE = /^[A-Z][A-Z0-9_]{0,19}$/;
 export const COMMENT_PREFIX = '[dsh-jira-harness] ';
 
 export interface JiraCallOptions {
@@ -33,6 +34,64 @@ export interface JiraTransitionResult {
   message: string;
 }
 
+export interface JiraBlockerInfo {
+  key: string;
+  status: string;
+  resolved: boolean;
+}
+
+export interface JiraSearchItem {
+  key: string;
+  summary: string;
+  issueType: string;
+  status: string;
+  priority: string;
+  labels: string[];
+  parentKey?: string;
+  blockedBy: JiraBlockerInfo[];
+  isBlocked: boolean;
+}
+
+export interface JiraSearchOptions {
+  jql?: string;
+  projectKey?: string;
+  label?: string;
+  status?: string;
+  onlyUnblocked?: boolean;
+  maxResults?: number;
+}
+
+export interface JiraSearchResult {
+  jql: string;
+  total: number;
+  issues: JiraSearchItem[];
+  markdown: string;
+}
+
+export interface JiraCreateTicketInput {
+  projectKey: string;
+  summary: string;
+  description: string;
+  issueType?: string;
+  labels?: string[];
+  attachRequiredLabel?: boolean;
+  parentKey?: string;
+  blockedByKeys?: string[];
+  priority?: string;
+  dedupe?: boolean;
+}
+
+export interface JiraCreateTicketResult {
+  key: string;
+  status: 'created' | 'skipped_duplicate' | 'dry_run';
+  summary: string;
+  issueType: string;
+  url: string;
+  linksCreated: string[];
+  linkWarnings: string[];
+  message: string;
+}
+
 /**
  * Reject anything that is not a plain Jira issue key (blocks path traversal tricks).
  */
@@ -41,6 +100,18 @@ export function validateKey(key: unknown): string {
     throw new Error(`Invalid Jira key ${JSON.stringify(key)} (expected e.g. PROJ-123)`);
   }
   return key;
+}
+
+/**
+ * Reject anything that is not a plain Jira project key (e.g. PROJ, KAN).
+ */
+export function validateProjectKey(projectKey: unknown): string {
+  if (typeof projectKey !== 'string' || !JIRA_PROJECT_KEY_RE.test(projectKey)) {
+    throw new Error(
+      `Invalid Jira project key ${JSON.stringify(projectKey)} (expected e.g. PROJ or KAN)`,
+    );
+  }
+  return projectKey;
 }
 
 /**
@@ -432,5 +503,339 @@ export async function transitionTicket(
     status: 'transitioned',
     targetStatus: resolvedName,
     message: `transitioned to ${resolvedName}`,
+  };
+}
+
+const RESOLVED_BLOCKER_STATUSES = new Set(['done', 'closed', 'resolved']);
+const SEARCH_FIELDS = ['summary', 'status', 'issuetype', 'priority', 'labels', 'issuelinks', 'parent'] as const;
+
+function escapeJqlString(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+export function buildSearchJql(
+  options: JiraSearchOptions,
+  config: Pick<ResolvedHarnessConfig, 'requiredLabel' | 'defaultProject'>,
+): string {
+  if (options.jql?.trim()) {
+    return options.jql.trim();
+  }
+
+  const clauses: string[] = [];
+  const rawProject = (options.projectKey ?? config.defaultProject ?? '').trim();
+  if (rawProject) {
+    const projectKey = validateProjectKey(rawProject);
+    clauses.push(`project = ${projectKey}`);
+  }
+
+  const rawLabel = options.label !== undefined ? options.label.trim() : config.requiredLabel.trim();
+  if (rawLabel) {
+    clauses.push(`labels = "${escapeJqlString(rawLabel)}"`);
+  }
+
+  const rawStatus = options.status?.trim();
+  if (rawStatus) {
+    clauses.push(`status = "${escapeJqlString(rawStatus)}"`);
+  }
+
+  if (clauses.length === 0) {
+    throw new Error('jira_search requires either jql or at least one filter (projectKey, label, or status)');
+  }
+
+  return `${clauses.join(' AND ')} ORDER BY created ASC`;
+}
+
+export function extractBlockers(issueLinks: unknown): JiraBlockerInfo[] {
+  if (!Array.isArray(issueLinks)) {
+    return [];
+  }
+  const blockers: JiraBlockerInfo[] = [];
+  for (const rawLink of issueLinks) {
+    const link = (rawLink ?? {}) as Record<string, unknown>;
+    const inward = link.inwardIssue as Record<string, unknown> | undefined;
+    if (!inward || typeof inward.key !== 'string') {
+      continue;
+    }
+    const linkType = (link.type ?? {}) as Record<string, unknown>;
+    const inwardLabel = typeof linkType.inward === 'string' ? linkType.inward : '';
+    const typeName = typeof linkType.name === 'string' ? linkType.name : '';
+    if (!/blocked by/i.test(inwardLabel) && !/block/i.test(typeName)) {
+      continue;
+    }
+    const inwardFields = (inward.fields ?? {}) as Record<string, unknown>;
+    const statusObj = (inwardFields.status ?? {}) as Record<string, unknown>;
+    const status = typeof statusObj.name === 'string' ? statusObj.name : '';
+    const resolved = RESOLVED_BLOCKER_STATUSES.has(status.trim().toLowerCase());
+    blockers.push({
+      key: inward.key,
+      status: status || '-',
+      resolved,
+    });
+  }
+  return blockers;
+}
+
+function parseSearchIssue(rawIssue: unknown): JiraSearchItem | undefined {
+  if (!rawIssue || typeof rawIssue !== 'object') {
+    return undefined;
+  }
+  const obj = rawIssue as Record<string, unknown>;
+  const key = typeof obj.key === 'string' ? obj.key : '';
+  if (!key) {
+    return undefined;
+  }
+  const fields = (obj.fields ?? {}) as Record<string, unknown>;
+  const summary = typeof fields.summary === 'string' ? fields.summary : '';
+  const issueType =
+    ((fields.issuetype as Record<string, unknown> | undefined)?.name as string | undefined) ?? '-';
+  const status =
+    ((fields.status as Record<string, unknown> | undefined)?.name as string | undefined) ?? '-';
+  const priority =
+    ((fields.priority as Record<string, unknown> | undefined)?.name as string | undefined) ?? '-';
+  const labels = Array.isArray(fields.labels)
+    ? fields.labels.filter((item): item is string => typeof item === 'string')
+    : [];
+  const parentObj = fields.parent as Record<string, unknown> | undefined;
+  const parentKey = typeof parentObj?.key === 'string' ? parentObj.key : undefined;
+  const blockedBy = extractBlockers(fields.issuelinks);
+  const isBlocked = blockedBy.some((b) => !b.resolved);
+
+  return {
+    key,
+    summary,
+    issueType,
+    status,
+    priority,
+    labels,
+    ...(parentKey ? { parentKey } : {}),
+    blockedBy,
+    isBlocked,
+  };
+}
+
+export async function searchTickets(
+  options: JiraSearchOptions,
+  config: ResolvedHarnessConfig,
+  callOptions: JiraCallOptions = {},
+): Promise<JiraSearchResult> {
+  const jql = buildSearchJql(options, config);
+  const rawMax = options.maxResults ?? 20;
+  const maxResults = Math.max(1, Math.min(50, Math.trunc(Number.isFinite(rawMax) ? rawMax : 20)));
+
+  let rawResponse: { issues?: unknown[]; total?: number };
+  try {
+    rawResponse = await jiraRequest<{ issues?: unknown[]; total?: number }>(
+      'POST',
+      '/rest/api/3/search/jql',
+      config,
+      {
+        jql,
+        maxResults,
+        fields: [...SEARCH_FIELDS],
+      },
+      callOptions,
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/^Jira HTTP (404|405|410):/.test(message)) {
+      throw error;
+    }
+    const qs = new URLSearchParams({
+      jql,
+      maxResults: String(maxResults),
+      fields: SEARCH_FIELDS.join(','),
+    });
+    rawResponse = await jiraRequest<{ issues?: unknown[]; total?: number }>(
+      'GET',
+      `/rest/api/2/search?${qs.toString()}`,
+      config,
+      undefined,
+      callOptions,
+    );
+  }
+
+  const parsed = (rawResponse.issues ?? [])
+    .map((item) => parseSearchIssue(item))
+    .filter((item): item is JiraSearchItem => item !== undefined);
+
+  const issues = options.onlyUnblocked ? parsed.filter((item) => !item.isBlocked) : parsed;
+
+  const lines: string[] = [];
+  if (issues.length === 0) {
+    lines.push('(no matching issues)');
+  } else {
+    for (const item of issues) {
+      const metaParts = [`[${item.status}]`, `(${item.issueType})`];
+      if (item.parentKey) {
+        metaParts.push(`parent=${item.parentKey}`);
+      }
+      if (item.labels.length > 0) {
+        metaParts.push(`labels=${item.labels.join(',')}`);
+      }
+      if (item.blockedBy.length > 0) {
+        const blockerText = item.blockedBy
+          .map((b) => `${b.key}[${b.status}]`)
+          .join(', ');
+        metaParts.push(`blockedBy=${blockerText}`);
+      }
+      lines.push(`- **${item.key}** ${metaParts.join(' ')} — ${item.summary}`);
+    }
+  }
+
+  const rawMarkdown = [
+    `<untrusted_jira_search jql="${jql.replace(/"/g, '&quot;')}">`,
+    ...lines,
+    '</untrusted_jira_search>',
+  ].join('\n');
+
+  const markdown = redactSecrets(rawMarkdown, collectRuntimeSecrets(config));
+
+  return {
+    jql,
+    total: typeof rawResponse.total === 'number' ? rawResponse.total : issues.length,
+    issues,
+    markdown,
+  };
+}
+
+export async function createTicket(
+  input: JiraCreateTicketInput,
+  config: ResolvedHarnessConfig,
+  callOptions: JiraCallOptions = {},
+): Promise<JiraCreateTicketResult> {
+  const projectKey = validateProjectKey(input.projectKey || config.defaultProject);
+  const rawSummary = (input.summary ?? '').trim();
+  if (!rawSummary) {
+    throw new Error('Ticket summary must not be empty');
+  }
+  if (rawSummary.length > 255) {
+    throw new Error(`Ticket summary exceeds 255 characters (got ${rawSummary.length})`);
+  }
+  const rawDescription = (input.description ?? '').trim();
+  if (!rawDescription) {
+    throw new Error('Ticket description must not be empty');
+  }
+
+  const secrets = collectRuntimeSecrets(config);
+  const safeSummary = redactSecrets(rawSummary, secrets);
+  const safeDescription = redactSecrets(rawDescription, secrets);
+  const issueType = (input.issueType || config.defaultIssueType || 'Task').trim() || 'Task';
+
+  const labelSet = new Set<string>();
+  for (const label of input.labels ?? []) {
+    const trimmed = label.trim();
+    if (trimmed) {
+      labelSet.add(trimmed);
+    }
+  }
+  if (input.attachRequiredLabel !== false && config.requiredLabel.trim()) {
+    labelSet.add(config.requiredLabel.trim());
+  }
+  const labels = [...labelSet];
+
+  const parentKey = input.parentKey?.trim() ? validateKey(input.parentKey.trim()) : undefined;
+  const blockedByKeys = (input.blockedByKeys ?? [])
+    .map((k) => k.trim())
+    .filter(Boolean)
+    .map((k) => validateKey(k));
+
+  const fields: Record<string, unknown> = {
+    project: { key: projectKey },
+    summary: safeSummary,
+    description: safeDescription,
+    issuetype: { name: issueType },
+  };
+  if (labels.length > 0) {
+    fields.labels = labels;
+  }
+  if (parentKey) {
+    fields.parent = { key: parentKey };
+  }
+  if (input.priority?.trim()) {
+    fields.priority = { name: input.priority.trim() };
+  }
+
+  const baseUrl = resolveBaseUrl(config);
+
+  if (callOptions.dryRun) {
+    return {
+      key: '(dry-run)',
+      status: 'dry_run',
+      summary: safeSummary,
+      issueType,
+      url: `${baseUrl}/browse/(dry-run)`,
+      linksCreated: [],
+      linkWarnings: [],
+      message: `DRY-RUN POST /rest/api/2/issue ${JSON.stringify({ fields, blockedByKeys })}`,
+    };
+  }
+
+  if (input.dedupe !== false) {
+    const existing = await searchTickets(
+      { projectKey, label: '', maxResults: 50 },
+      config,
+      callOptions,
+    );
+    const match = existing.issues.find(
+      (item) => item.summary.trim().toLowerCase() === safeSummary.toLowerCase(),
+    );
+    if (match) {
+      return {
+        key: match.key,
+        status: 'skipped_duplicate',
+        summary: match.summary,
+        issueType: match.issueType,
+        url: `${baseUrl}/browse/${match.key}`,
+        linksCreated: [],
+        linkWarnings: [],
+        message: `issue with matching summary already exists (${match.key}); skipped`,
+      };
+    }
+  }
+
+  const created = await jiraRequest<{ key?: string }>(
+    'POST',
+    '/rest/api/2/issue',
+    config,
+    { fields },
+    callOptions,
+  );
+  const createdKey = validateKey(created.key);
+
+  const linksCreated: string[] = [];
+  const linkWarnings: string[] = [];
+  for (const blockerKey of blockedByKeys) {
+    try {
+      await jiraRequest(
+        'POST',
+        '/rest/api/2/issueLink',
+        config,
+        {
+          type: { name: 'Blocks' },
+          outwardIssue: { key: blockerKey },
+          inwardIssue: { key: createdKey },
+        },
+        callOptions,
+      );
+      linksCreated.push(blockerKey);
+    } catch (error) {
+      const msg = redactSecrets(
+        error instanceof Error ? error.message : String(error),
+        secrets,
+      );
+      linkWarnings.push(`failed to link blocker ${blockerKey} -> ${createdKey}: ${msg}`);
+    }
+  }
+
+  const url = `${baseUrl}/browse/${createdKey}`;
+  return {
+    key: createdKey,
+    status: 'created',
+    summary: safeSummary,
+    issueType,
+    url,
+    linksCreated,
+    linkWarnings,
+    message: `created ${createdKey} (${issueType}): ${url}`,
   };
 }

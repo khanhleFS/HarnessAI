@@ -4,6 +4,7 @@ import path from 'node:path';
 import { AGENT_PRESETS_ROOT, type PresetId } from './roles/shared.ts';
 
 export const BUNDLED_PRESET_IDS: readonly PresetId[] = [
+  'jira-prd-planner',
   'jira-spec-analyst',
   'jira-implementer',
   'jira-verifier',

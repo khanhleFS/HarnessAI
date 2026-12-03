@@ -25,7 +25,8 @@ export interface VerifyRepoOptions {
 
 function hasNpmScript(pkgJsonPath: string, scriptName: string): boolean {
   try {
-    const pkg = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as {
+    const raw = readFileSync(pkgJsonPath, 'utf8').replace(/^\uFEFF/, '');
+    const pkg = JSON.parse(raw) as {
       scripts?: Record<string, string>;
     };
     return Boolean(pkg.scripts?.[scriptName]);

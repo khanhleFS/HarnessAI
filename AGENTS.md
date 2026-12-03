@@ -30,15 +30,15 @@ node lib/cli.js verify
 |---|---|
 | `src/index.ts` | Entry point Cordis chính (`name`, `inject`, `Config`, `apply`) |
 | `src/config.ts` | Schema `@deepseek-ai/schemastery` + đọc `.env` & biến môi trường |
-| `src/tools.ts` | Đăng ký 6 native DSH tools (`jira_get`, `jira_comment`, `jira_transition`, `ticket_lock`, `verify_repo`, `jira_preflight`) + global monotonic guard |
+| `src/tools.ts` | Đăng ký 8 native DSH tools (`jira_get`, `jira_search`, `jira_create`, `jira_comment`, `jira_transition`, `ticket_lock`, `verify_repo`, `jira_preflight`) + global monotonic guard |
 | `src/guard.ts` | Global monotonic `ToolGuard` chặn push/commit nhánh bảo vệ, đọc `.env`/SSH key, sửa CI/guard/preset, `gh pr merge`, `gh api` ghi, `curl\|sh` |
 | `src/skills.ts` | Loader đọc frontmatter + nội dung từ `skills/*/SKILL.md` và đăng ký vào `ctx.skills` |
-| `skills/*/SKILL.md` | Nội dung Markdown độc lập cho `jira-ticket-workflow`, `/ticket`, `/fix-review` |
-| `src/roles/*.ts` | 3 scoped Cordis role plugins (`spec-analyst`, `implementer`, `verifier`) áp dụng `PERSONA_SECTION`, `ctx.tools.restrict` và scoped `ctx.tools.guard` |
-| `agent-presets/*/` | 3 bộ DSH Agent Presets chuẩn (`preset.yml`, `agent.cordis.yml`, `ROLE.md`) cho `@deepseek-ai/dsh-agent-presets` |
-| `src/presets.ts` | Tiện ích liệt kê & cài đặt 3 Agent Presets vào `~/.dsh/.agent-presets/` |
+| `skills/*/SKILL.md` | Nội dung Markdown độc lập cho `jira-ticket-workflow`, `/plan-prd`, `/run-backlog`, `/ticket`, `/fix-review` |
+| `src/roles/*.ts` | 4 scoped Cordis role plugins (`prd-planner`, `spec-analyst`, `implementer`, `verifier`) áp dụng `PERSONA_SECTION`, `ctx.tools.restrict` và scoped `ctx.tools.guard` |
+| `agent-presets/*/` | 4 bộ DSH Agent Presets chuẩn (`preset.yml`, `agent.cordis.yml`, `ROLE.md`) cho `@deepseek-ai/dsh-agent-presets` |
+| `src/presets.ts` | Tiện ích liệt kê & cài đặt 4 Agent Presets vào `~/.dsh/.agent-presets/` |
 | `src/commands.ts` | Slash commands không tốn token: `/preflight`, `/ticket-lock`, `/install-presets` |
-| `src/cli.ts` | CLI `dsh-jira-harness` (`preflight`, `jira`, `lock`, `verify`, `install-presets`, `headless`) |
+| `src/cli.ts` | CLI `dsh-jira-harness` (`preflight`, `jira`, `lock`, `verify`, `install-presets`, `presets`, `headless`, `loop`) |
 | `templates/AGENTS.target-repo.md` | Mẫu `AGENTS.md` để đặt vào các repo dự án đích khi triển khai cho team |
 
 ---
@@ -50,7 +50,7 @@ node lib/cli.js verify
    - Dùng đuôi `.ts` cho các relative imports trong `src/` (để Node >= 22.6 chạy trực tiếp `src/index.ts` qua `cordis.dev.patch.yml`, đồng thời `tsconfig.build.json` với `rewriteRelativeImportExtensions: true` tự đổi sang `.js` khi build vào `lib/`).
 3. **Không làm yếu Guardrails**:
    - Mọi thay đổi ở `src/guard.ts` hoặc `src/roles/*.ts` bắt buộc phải đi kèm test trong `tests/guard.test.ts` hoặc `tests/presets.test.ts`.
-   - `jira-spec-analyst` và `jira-verifier` phải luôn giữ trạng thái **100% READ-ONLY** ở tầng runtime (`ctx.tools.restrict` + `ctx.tools.guard`), không phụ thuộc lời dặn trong prompt.
-   - `jira-implementer` không bao giờ được cấp quyền `git commit`, `git push`, `gh pr create`, `jira_comment`, `jira_transition` hoặc `ticket_lock`.
+   - `jira-prd-planner`, `jira-spec-analyst` và `jira-verifier` phải luôn giữ trạng thái **100% READ-ONLY** ở tầng runtime (`ctx.tools.restrict` + `ctx.tools.guard`), không phụ thuộc lời dặn trong prompt.
+   - `jira-implementer` không bao giờ được cấp quyền `git commit`, `git push`, `gh pr create`, `jira_create`, `jira_comment`, `jira_transition` hoặc `ticket_lock`.
 4. **Sửa Prompt không cần sửa Code**:
    - Nội dung hướng dẫn quy trình nằm tại `skills/*/SKILL.md`; nội dung persona từng vai trò nằm tại `agent-presets/*/ROLE.md`.

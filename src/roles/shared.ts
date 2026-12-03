@@ -12,9 +12,13 @@ const PERSONA_ORDER = 0;
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const AGENT_PRESETS_ROOT = path.join(PACKAGE_ROOT, 'agent-presets');
 
-export type HarnessRoleKind = 'spec-analyst' | 'implementer' | 'verifier';
+export type HarnessRoleKind = 'prd-planner' | 'spec-analyst' | 'implementer' | 'verifier';
 
-export type PresetId = 'jira-spec-analyst' | 'jira-implementer' | 'jira-verifier';
+export type PresetId =
+  | 'jira-prd-planner'
+  | 'jira-spec-analyst'
+  | 'jira-implementer'
+  | 'jira-verifier';
 
 export interface RoleSpec {
   readonly role: HarnessRoleKind;
@@ -39,12 +43,16 @@ export const WRITE_FILE_TOOLS = [
 export const ORCHESTRATOR_ONLY_TOOLS = [
   'jira_comment',
   'jira_transition',
+  'jira_create',
   'ticket_lock',
 ] as const;
 
 const SHELL_TOOL_NAMES = new Set([
   'bash',
   'Bash',
+  'pwsh',
+  'powershell',
+  'PowerShell',
   'shell',
   'sh',
   'exec',
@@ -164,7 +172,7 @@ export function checkRoleBashCommand(role: HarnessRoleKind, command: string): st
 
     if (first === 'git') {
       const sub = extractGitSubcommand(tokens);
-      if (role === 'spec-analyst' || role === 'verifier') {
+      if (role === 'prd-planner' || role === 'spec-analyst' || role === 'verifier') {
         if (sub && READONLY_BLOCKED_GIT_SUBCOMMANDS.has(sub)) {
           return `role '${role}' is read-only and cannot run 'git ${sub}'.`;
         }
@@ -199,7 +207,7 @@ export function checkRoleBashCommand(role: HarnessRoleKind, command: string): st
       }
     }
 
-    if (role === 'spec-analyst' || role === 'verifier') {
+    if (role === 'prd-planner' || role === 'spec-analyst' || role === 'verifier') {
       if (MUTATING_SHELL_VERBS.has(first)) {
         return `role '${role}' is read-only and cannot run mutating command '${first}'.`;
       }
@@ -212,7 +220,7 @@ export function checkRoleBashCommand(role: HarnessRoleKind, command: string): st
     }
   }
 
-  if (role === 'spec-analyst' || role === 'verifier') {
+  if (role === 'prd-planner' || role === 'spec-analyst' || role === 'verifier') {
     const withoutDevNull = stripDevNullRedirects(command);
     if (/(^|[^<>])>>?\s*\S/.test(withoutDevNull)) {
       return `role '${role}' is read-only and cannot redirect output to files.`;

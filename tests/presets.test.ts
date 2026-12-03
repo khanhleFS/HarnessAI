@@ -11,6 +11,7 @@ import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 import ToolRegistry, { defineTool } from '@deepseek-ai/dsh-tools';
 import { BUNDLED_PRESET_IDS, installAgentPresets, listBundledPresets } from '../src/presets.ts';
 import implementerRole, { IMPLEMENTER_ROLE } from '../src/roles/implementer.ts';
+import prdPlannerRole, { PRD_PLANNER_ROLE } from '../src/roles/prd-planner.ts';
 import {
   checkRoleBashCommand,
   createRoleGuard,
@@ -25,7 +26,7 @@ function createRoleTestContext(): Context {
 }
 
 async function setupRoleContext(
-  rolePlugin: typeof specAnalystRole | typeof implementerRole | typeof verifierRole,
+  rolePlugin: typeof prdPlannerRole | typeof specAnalystRole | typeof implementerRole | typeof verifierRole,
 ): Promise<{ tools: ToolRegistry; agent: object }> {
   const ctx = createRoleTestContext();
   await ctx.plugin(SystemPrompt);
@@ -54,6 +55,8 @@ async function setupRoleContext(
   registerDummy('edit', 'path');
   registerDummy('write_file', 'path');
   registerDummy('jira_get', 'key');
+  registerDummy('jira_search', 'jql');
+  registerDummy('jira_create', 'summary');
   registerDummy('jira_comment', 'key');
   registerDummy('jira_transition', 'key');
   registerDummy('ticket_lock', 'key');
@@ -66,7 +69,7 @@ async function setupRoleContext(
 }
 
 describe('dsh-jira-harness bundled presets & installer', () => {
-  it('lists all 3 bundled presets with existing files and non-empty ROLE.md', () => {
+  it('lists all 4 bundled presets with existing files and non-empty ROLE.md', () => {
     const presets = listBundledPresets();
     assert.deepEqual(
       presets.map((p) => p.id),
@@ -83,7 +86,7 @@ describe('dsh-jira-harness bundled presets & installer', () => {
     }
   });
 
-  it('installs all 3 presets into <dshHome>/.agent-presets/', () => {
+  it('installs all 4 presets into <dshHome>/.agent-presets/', () => {
     const tempHome = mkdtempSync(path.join(os.tmpdir(), 'dsh-presets-test-'));
     try {
       const result = installAgentPresets({ dshHome: tempHome });
@@ -101,8 +104,8 @@ describe('dsh-jira-harness bundled presets & installer', () => {
 });
 
 describe('dsh-jira-harness role guards (unit)', () => {
-  it('checkRoleBashCommand enforces read-only boundaries on spec-analyst and verifier', () => {
-    for (const role of ['spec-analyst', 'verifier'] as const) {
+  it('checkRoleBashCommand enforces read-only boundaries on prd-planner, spec-analyst, and verifier', () => {
+    for (const role of ['prd-planner', 'spec-analyst', 'verifier'] as const) {
       for (const blocked of [
         'git commit -m "wip"',
         'git -C /tmp/repo commit -m "wip"',
@@ -167,15 +170,24 @@ describe('dsh-jira-harness role guards (unit)', () => {
       token: undefined as never,
     });
 
+    const prdGuard = createRoleGuard(PRD_PLANNER_ROLE);
+    for (const tool of ['write', 'edit', 'write_file', 'edit_file', 'jira_create', 'jira_comment', 'jira_transition', 'ticket_lock', 'verify_repo']) {
+      assert.match(prdGuard(exec(tool)) ?? '', /BLOCKED/);
+    }
+    assert.equal(prdGuard(exec('read')), undefined);
+    assert.equal(prdGuard(exec('jira_get')), undefined);
+    assert.equal(prdGuard(exec('jira_search')), undefined);
+
     const specGuard = createRoleGuard(SPEC_ANALYST_ROLE);
-    for (const tool of ['write', 'edit', 'write_file', 'edit_file', 'jira_comment', 'jira_transition', 'ticket_lock', 'verify_repo']) {
+    for (const tool of ['write', 'edit', 'write_file', 'edit_file', 'jira_create', 'jira_comment', 'jira_transition', 'ticket_lock', 'verify_repo']) {
       assert.match(specGuard(exec(tool)) ?? '', /BLOCKED/);
     }
     assert.equal(specGuard(exec('read')), undefined);
     assert.equal(specGuard(exec('jira_get')), undefined);
+    assert.equal(specGuard(exec('jira_search')), undefined);
 
     const verifierGuard = createRoleGuard(VERIFIER_ROLE);
-    for (const tool of ['write', 'edit', 'write_file', 'edit_file', 'jira_comment', 'jira_transition', 'ticket_lock']) {
+    for (const tool of ['write', 'edit', 'write_file', 'edit_file', 'jira_create', 'jira_comment', 'jira_transition', 'ticket_lock']) {
       assert.match(verifierGuard(exec(tool)) ?? '', /BLOCKED/);
     }
     assert.equal(verifierGuard(exec('verify_repo')), undefined);
@@ -183,16 +195,72 @@ describe('dsh-jira-harness role guards (unit)', () => {
     assert.equal(verifierGuard(exec('jira_get')), undefined);
 
     const implGuard = createRoleGuard(IMPLEMENTER_ROLE);
-    for (const tool of ['jira_comment', 'jira_transition', 'ticket_lock']) {
+    for (const tool of ['jira_create', 'jira_comment', 'jira_transition', 'ticket_lock']) {
       assert.match(implGuard(exec(tool)) ?? '', /BLOCKED/);
     }
     for (const tool of ['write', 'edit', 'write_file', 'edit_file', 'verify_repo']) {
       assert.equal(implGuard(exec(tool)), undefined);
     }
+
+    const pwshExec = (command: string): ToolExecution => ({
+      callId: 'c-pwsh' as CallId,
+      rootCallId: 'c-pwsh' as CallId,
+      name: 'pwsh',
+      arguments: { command },
+      signal: new AbortController().signal,
+      token: undefined as never,
+    });
+    assert.match(prdGuard(pwshExec('git commit -m x')) ?? '', /BLOCKED/);
+    assert.match(specGuard(pwshExec('git commit -m x')) ?? '', /BLOCKED/);
+    assert.match(verifierGuard(pwshExec('git commit -m x')) ?? '', /BLOCKED/);
+    assert.match(implGuard(pwshExec('git commit -m x')) ?? '', /BLOCKED/);
+    assert.equal(prdGuard(pwshExec('git status')), undefined);
+    assert.equal(specGuard(pwshExec('git status')), undefined);
+    assert.equal(verifierGuard(pwshExec('git status')), undefined);
+    assert.equal(implGuard(pwshExec('git status')), undefined);
   });
 });
 
 describe('dsh-jira-harness role plugins (Cordis runtime)', () => {
+  it('jira-prd-planner enforces read-only tools and blocks jira_create & git commit in Cordis', async () => {
+    const { tools, agent } = await setupRoleContext(prdPlannerRole);
+    const signal = new AbortController().signal;
+
+    for (const denied of ['write', 'edit', 'write_file', 'jira_create', 'jira_comment', 'jira_transition', 'ticket_lock', 'verify_repo']) {
+      const res = await tools.execute({
+        callId: `prd-deny-${denied}` as CallId,
+        name: denied,
+        arguments: { path: 'a.ts', key: 'DEMO-1', summary: 'x', cwd: '.' },
+        signal,
+        agent: agent as never,
+      });
+      assert.equal(res.isError, true, `Expected prd-planner to block ${denied}`);
+    }
+
+    const bashBlocked = await tools.execute({
+      callId: 'prd-bash-deny' as CallId,
+      name: 'bash',
+      arguments: { command: 'git -C repo commit -m x' },
+      signal,
+      agent: agent as never,
+    });
+    assert.equal(bashBlocked.isError, true);
+
+    for (const allowed of [
+      { name: 'read', arguments: { path: 'README.md' } },
+      { name: 'jira_get', arguments: { key: 'DEMO-1' } },
+      { name: 'jira_search', arguments: { jql: 'project = DEMO' } },
+    ]) {
+      const res = await tools.execute({
+        callId: `prd-ok-${allowed.name}` as CallId,
+        name: allowed.name,
+        arguments: allowed.arguments,
+        signal,
+        agent: agent as never,
+      });
+      assert.equal(res.isError, false, `Expected prd-planner to allow ${allowed.name}`);
+    }
+  });
   it('jira-spec-analyst enforces read-only tools and blocks git -C commit in Cordis', async () => {
     const { tools, agent } = await setupRoleContext(specAnalystRole);
     const signal = new AbortController().signal;

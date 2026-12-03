@@ -8,7 +8,13 @@ import { type HarnessPluginConfig, resolveHarnessConfig } from './config.ts';
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const SKILLS_ROOT = path.join(PACKAGE_ROOT, 'skills');
 
-export const BUNDLED_SKILL_NAMES = ['jira-ticket-workflow', 'ticket', 'fix-review'] as const;
+export const BUNDLED_SKILL_NAMES = [
+  'jira-ticket-workflow',
+  'ticket',
+  'fix-review',
+  'plan-prd',
+  'run-backlog',
+] as const;
 export type BundledSkillName = (typeof BUNDLED_SKILL_NAMES)[number];
 
 export interface ParsedSkillFile {
@@ -150,6 +156,30 @@ export function buildFixReviewSkillContent(
   });
 }
 
+export function buildPlanPrdSkillContent(
+  defaultProject = '<PROJECT>',
+  skillsRoot: string = SKILLS_ROOT,
+): string {
+  const parsed = loadSkillMarkdown('plan-prd', skillsRoot);
+  return interpolateTemplate(parsed.body, {
+    defaultProject: defaultProject || '<PROJECT>',
+  });
+}
+
+export function buildRunBacklogSkillContent(
+  defaultProject = '<PROJECT>',
+  branchPrefix = 'ai/',
+  maxFixRounds = 3,
+  skillsRoot: string = SKILLS_ROOT,
+): string {
+  const parsed = loadSkillMarkdown('run-backlog', skillsRoot);
+  return interpolateTemplate(parsed.body, {
+    defaultProject: defaultProject || '<PROJECT>',
+    branchPrefix,
+    maxFixRounds: String(maxFixRounds),
+  });
+}
+
 export function renderHeadlessTicketPrompt(
   rawKey: string,
   pluginConfig: HarnessPluginConfig = {},
@@ -177,6 +207,7 @@ export function registerHarnessSkills(
   const templateVars: Record<string, string> = {
     targetTicket: '<JIRA-KEY>',
     targetPr: '<PR-NUMBER>',
+    defaultProject: resolved.defaultProject || '<PROJECT>',
     branchPrefix: resolved.branchPrefix,
     maxFixRounds: String(resolved.maxFixRounds),
     allowOtherPrNote: resolved.allowOtherPr

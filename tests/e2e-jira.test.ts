@@ -6,7 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { resolveHarnessConfig, type ResolvedHarnessConfig } from '../src/config.ts';
-import { commentTicket, getTicket, transitionTicket } from '../src/jira.ts';
+import {
+  commentTicket,
+  createTicket,
+  getTicket,
+  searchTickets,
+  transitionTicket,
+} from '../src/jira.ts';
 import { runPreflight } from '../src/preflight.ts';
 import { cleanupTicketWorktree, isWorktreeClean, prepareTicketWorktree } from '../src/worktree.ts';
 
@@ -26,6 +32,23 @@ describe('Local Jira HTTP stub E2E (preflight -> get -> comment -> transition)',
 
   let currentStatus = 'To Do';
   const comments: StubComment[] = [];
+  let forceLegacySearch = false;
+  let nextCreatedNum = 100;
+
+  interface StubCreatedIssue {
+    key: string;
+    summary: string;
+    description: string;
+    issueType: string;
+    status: string;
+    labels: string[];
+    parentKey?: string;
+    issuelinks: Array<{
+      type: { name: string; inward: string; outward: string };
+      inwardIssue?: { key: string; fields: { status: { name: string } } };
+    }>;
+  }
+  const createdIssues: StubCreatedIssue[] = [];
 
   before(async () => {
     repoDir = mkdtempSync(path.join(os.tmpdir(), 'dsh-e2e-repo-'));
@@ -146,6 +169,144 @@ describe('Local Jira HTTP stub E2E (preflight -> get -> comment -> transition)',
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/rest/api/3/search/jql') {
+        if (forceLegacySearch) {
+          res.writeHead(404, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ errorMessages: ['Not Found'] }));
+          return;
+        }
+        let bodyRaw = '';
+        req.on('data', (chunk) => {
+          bodyRaw += String(chunk);
+        });
+        req.on('end', () => {
+          const parsed = JSON.parse(bodyRaw) as { jql?: string };
+          const jql = parsed.jql ?? '';
+          const matched = createdIssues
+            .filter((item) => {
+              if (/labels\s*=\s*"([^"]+)"/.test(jql)) {
+                const want = jql.match(/labels\s*=\s*"([^"]+)"/)![1]!;
+                if (!item.labels.includes(want)) return false;
+              }
+              if (/status\s*=\s*"([^"]+)"/.test(jql)) {
+                const want = jql.match(/status\s*=\s*"([^"]+)"/)![1]!;
+                if (item.status !== want) return false;
+              }
+              return true;
+            })
+            .map((item) => ({
+              key: item.key,
+              fields: {
+                summary: item.summary,
+                status: { name: item.status },
+                issuetype: { name: item.issueType },
+                priority: { name: 'Medium' },
+                labels: item.labels,
+                ...(item.parentKey ? { parent: { key: item.parentKey } } : {}),
+                issuelinks: item.issuelinks.map((lnk) => ({
+                  type: lnk.type,
+                  ...(lnk.inwardIssue
+                    ? {
+                        inwardIssue: {
+                          key: lnk.inwardIssue.key,
+                          fields: {
+                            status: {
+                              name:
+                                createdIssues.find((x) => x.key === lnk.inwardIssue!.key)?.status ??
+                                lnk.inwardIssue.fields.status.name,
+                            },
+                          },
+                        },
+                      }
+                    : {}),
+                })),
+              },
+            }));
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ total: matched.length, issues: matched }));
+        });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/rest/api/2/search') {
+        const jql = url.searchParams.get('jql') ?? '';
+        const matched = createdIssues
+          .filter((item) => !/status\s*=\s*"Done"/.test(jql) || item.status === 'Done')
+          .map((item) => ({
+            key: item.key,
+            fields: {
+              summary: item.summary,
+              status: { name: item.status },
+              issuetype: { name: item.issueType },
+              priority: { name: 'Medium' },
+              labels: item.labels,
+              issuelinks: [],
+            },
+          }));
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ total: matched.length, issues: matched }));
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/rest/api/2/issue') {
+        let bodyRaw = '';
+        req.on('data', (chunk) => {
+          bodyRaw += String(chunk);
+        });
+        req.on('end', () => {
+          const parsed = JSON.parse(bodyRaw) as {
+            fields: {
+              project: { key: string };
+              summary: string;
+              description: string;
+              issuetype: { name: string };
+              labels?: string[];
+              parent?: { key: string };
+            };
+          };
+          nextCreatedNum += 1;
+          const key = `${parsed.fields.project.key}-${nextCreatedNum}`;
+          createdIssues.push({
+            key,
+            summary: parsed.fields.summary,
+            description: parsed.fields.description,
+            issueType: parsed.fields.issuetype.name,
+            status: 'To Do',
+            labels: parsed.fields.labels ?? [],
+            parentKey: parsed.fields.parent?.key,
+            issuelinks: [],
+          });
+          res.writeHead(201, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ key }));
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/rest/api/2/issueLink') {
+        let bodyRaw = '';
+        req.on('data', (chunk) => {
+          bodyRaw += String(chunk);
+        });
+        req.on('end', () => {
+          const parsed = JSON.parse(bodyRaw) as {
+            type: { name: string };
+            outwardIssue: { key: string };
+            inwardIssue: { key: string };
+          };
+          const target = createdIssues.find((x) => x.key === parsed.inwardIssue.key);
+          const blocker = createdIssues.find((x) => x.key === parsed.outwardIssue.key);
+          if (target && blocker) {
+            target.issuelinks.push({
+              type: { name: parsed.type.name, inward: 'is blocked by', outward: 'blocks' },
+              inwardIssue: { key: blocker.key, fields: { status: { name: blocker.status } } },
+            });
+          }
+          res.writeHead(201);
+          res.end();
+        });
+        return;
+      }
+
       res.writeHead(404, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ errorMessages: ['Not Found'] }));
     });
@@ -231,6 +392,87 @@ describe('Local Jira HTTP stub E2E (preflight -> get -> comment -> transition)',
 
     const second = await transitionTicket('PROJ-42', 'In Review', config);
     assert.equal(second.status, 'already_in_status');
+  });
+
+  it('creates Epic + dependency-linked tickets, deduplicates, filters unblocked, and falls back to /rest/api/2/search', async () => {
+    const epic = await createTicket(
+      {
+        projectKey: 'PROJ',
+        issueType: 'Epic',
+        summary: 'Checkout PRD Epic',
+        description: 'End-to-end checkout epic',
+        attachRequiredLabel: false,
+      },
+      config,
+    );
+    assert.equal(epic.status, 'created');
+    assert.equal(epic.key, 'PROJ-101');
+
+    const t1 = await createTicket(
+      {
+        projectKey: 'PROJ',
+        summary: 'Implement order subtotal helper',
+        description: 'Acceptance Criteria: returns subtotal.',
+        parentKey: epic.key,
+      },
+      config,
+    );
+    assert.equal(t1.status, 'created');
+    assert.equal(t1.key, 'PROJ-102');
+
+    const dup = await createTicket(
+      {
+        projectKey: 'PROJ',
+        summary: 'Implement order subtotal helper',
+        description: 'Duplicate create attempt',
+      },
+      config,
+    );
+    assert.equal(dup.status, 'skipped_duplicate');
+    assert.equal(dup.key, t1.key);
+
+    const t2 = await createTicket(
+      {
+        projectKey: 'PROJ',
+        summary: 'Implement checkout API endpoint',
+        description: 'Acceptance Criteria: calls subtotal helper.',
+        parentKey: epic.key,
+        blockedByKeys: [t1.key],
+      },
+      config,
+    );
+    assert.equal(t2.status, 'created');
+    assert.deepEqual(t2.linksCreated, [t1.key]);
+
+    // While T1 is To Do, only T1 is unblocked (Epic has no ai-ready label)
+    const unblockedBefore = await searchTickets(
+      { projectKey: 'PROJ', status: 'To Do', onlyUnblocked: true },
+      config,
+    );
+    assert.deepEqual(
+      unblockedBefore.issues.map((i) => i.key),
+      [t1.key],
+    );
+
+    // Move T1 to Done -> T2 becomes unblocked
+    createdIssues.find((x) => x.key === t1.key)!.status = 'Done';
+    const unblockedAfter = await searchTickets(
+      { projectKey: 'PROJ', status: 'To Do', onlyUnblocked: true },
+      config,
+    );
+    assert.deepEqual(
+      unblockedAfter.issues.map((i) => i.key),
+      [t2.key],
+    );
+
+    // Fallback to GET /rest/api/2/search when POST /rest/api/3/search/jql returns 404
+    forceLegacySearch = true;
+    try {
+      const legacyRes = await searchTickets({ projectKey: 'PROJ', label: '' }, config);
+      assert.ok(legacyRes.issues.length >= 3);
+    } finally {
+      forceLegacySearch = false;
+    }
   });
 });
 

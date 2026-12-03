@@ -132,4 +132,28 @@ describe('redaction, scoped config, and verifyRepo containment', () => {
       }
     }
   });
+
+  it('handles UTF-8 BOM in package.json and .env files on Windows', async () => {
+    const bomRepo = mkdtempSync(path.join(tempRoot, 'bom-'));
+    writeFileSync(
+      path.join(bomRepo, '.env'),
+      '\uFEFFJIRA_BASE_URL=https://bom.atlassian.net\nJIRA_API_TOKEN=bom-tok\n',
+      'utf8',
+    );
+    const cfg = resolveHarnessConfig({}, bomRepo, {});
+    assert.equal(cfg.jiraBaseUrl, 'https://bom.atlassian.net');
+    assert.equal(cfg.jiraApiToken, 'bom-tok');
+
+    writeFileSync(
+      path.join(bomRepo, 'package.json'),
+      `\uFEFF${JSON.stringify({
+        name: 'bom-probe',
+        scripts: { test: 'node -e "process.exit(0)"' },
+      })}`,
+      'utf8',
+    );
+    const res = await verifyRepo(bomRepo, undefined, { allowedRoot: bomRepo });
+    assert.equal(res.status, 'PASS');
+    assert.equal(res.exitCode, 0);
+  });
 });

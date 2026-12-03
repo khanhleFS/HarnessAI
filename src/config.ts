@@ -9,6 +9,8 @@ export interface HarnessPluginConfig {
   jiraApiToken?: string;
   requiredLabel?: string;
   allowedTransitions?: string[];
+  defaultProject?: string;
+  defaultIssueType?: string;
   branchPrefix?: string;
   maxFixRounds?: number;
   lockTtlMinutes?: number;
@@ -25,6 +27,8 @@ export interface ResolvedHarnessConfig {
   jiraApiToken: string;
   requiredLabel: string;
   allowedTransitions: string[];
+  defaultProject: string;
+  defaultIssueType: string;
   branchPrefix: string;
   maxFixRounds: number;
   lockTtlMinutes: number;
@@ -51,6 +55,8 @@ export const Config: SchemaType<HarnessPluginConfig> | undefined =
         jiraApiToken: schemaRuntime.string().role('secret').description('Jira bot API token (falls back to JIRA_API_TOKEN).'),
         requiredLabel: schemaRuntime.string().default('ai-ready').description('Only pick up tickets with this label (empty disables check).'),
         allowedTransitions: schemaRuntime.array(schemaRuntime.string()).default(['In Review']).description('Allowed Jira workflow transitions.'),
+        defaultProject: schemaRuntime.string().description('Default Jira project key for /plan-prd and /run-backlog (falls back to JIRA_DEFAULT_PROJECT).'),
+        defaultIssueType: schemaRuntime.string().default('Task').description('Default Jira issue type when creating tickets via jira_create (falls back to JIRA_DEFAULT_ISSUE_TYPE).'),
         branchPrefix: schemaRuntime.string().default('ai/').description('Required git branch prefix for automated commits/pushes.'),
         maxFixRounds: schemaRuntime.natural().default(3).description('Maximum implement-verify fix rounds per ticket.'),
         lockTtlMinutes: schemaRuntime.natural().default(120).description('Minutes before a per-ticket lock is treated as stale.'),
@@ -66,7 +72,7 @@ export const Config: SchemaType<HarnessPluginConfig> | undefined =
  */
 export function loadDotenv(dotenvPath = '.env', env: NodeJS.ProcessEnv = process.env): void {
   try {
-    const raw = readFileSync(dotenvPath, 'utf8');
+    const raw = readFileSync(dotenvPath, 'utf8').replace(/^\uFEFF/, '');
     for (const rawLine of raw.split(/\r?\n/)) {
       let line = rawLine.trim();
       if (!line || line.startsWith('#')) {
@@ -124,6 +130,9 @@ export function resolveHarnessConfig(
     jiraApiToken: (scopedEnv.JIRA_API_TOKEN ?? pluginConfig.jiraApiToken ?? '').trim(),
     requiredLabel,
     allowedTransitions: envTransitions ?? pluginConfig.allowedTransitions ?? ['In Review'],
+    defaultProject: (scopedEnv.JIRA_DEFAULT_PROJECT ?? pluginConfig.defaultProject ?? '').trim(),
+    defaultIssueType:
+      (scopedEnv.JIRA_DEFAULT_ISSUE_TYPE ?? pluginConfig.defaultIssueType ?? 'Task').trim() || 'Task',
     branchPrefix: scopedEnv.HARNESS_BRANCH_PREFIX || pluginConfig.branchPrefix || 'ai/',
     maxFixRounds: Number.isFinite(maxFixRoundsRaw) && maxFixRoundsRaw > 0
       ? maxFixRoundsRaw

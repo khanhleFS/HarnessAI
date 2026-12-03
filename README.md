@@ -14,14 +14,19 @@ Không còn phụ thuộc `python3` hay shell hook rời: toàn bộ Jira client
 | **Cordis Plugin** | `dsh-jira-harness` (`src/index.ts`) | Entry point chuẩn Cordis (`name`, `inject`, `Config`, `apply`) + manifest `dsh.bundle.patch` |
 | **Monotonic Guard** | `ctx.tools.guard(...)` (`src/guard.ts`) | Chặn không thể ghi đè đối với lệnh `bash`, `write_file`/`edit_file`, `read_file` nguy hiểm (push `main`/force, merge PR, đọc `.env`/SSH key, sửa CI/guard, `gh api` ghi, `curl\|sh`...) |
 | **Tool** | `jira_get` | Đọc Jira ticket (kiểm tra `JIRA_REQUIRED_LABEL`, flatten ADF description, linked issues, comments) |
+| **Tool** | `jira_search` | Tìm Jira tickets theo JQL hoặc project/label/status, kèm kiểm tra dependency blocker chưa xong |
+| **Tool** | `jira_create` | Tạo Jira ticket/Epic (chống trùng theo summary, gắn label `ai-ready`, gán parent Epic & link `Blocks`) |
 | **Tool** | `jira_comment` | Đăng comment lên Jira kèm prefix `[dsh-jira-harness]` và chống trùng lặp (idempotent dedupe) |
 | **Tool** | `jira_transition` | Chuyển trạng thái Jira theo allowlist (`JIRA_ALLOWED_TRANSITIONS`, mặc định `In Review`), idempotent |
 | **Tool** | `ticket_lock` | Lock nguyên tử theo từng ticket bên ngoài repo (`~/.dsh-jira-harness/locks`), tự thu hồi lock treo sau 120 phút |
 | **Tool** | `verify_repo` | Entry point cố định chạy kiểm tra repo (`mvn -B -q verify`, `gradlew --quiet check`, `npm test` + `npm run build`, `pytest`) |
 | **Tool** | `jira_preflight` | Kiểm tra read-only toàn diện trước khi chạy thật (env, Jira auth, ticket label, acceptance criteria, transitions, git, `gh auth`) |
+| **User Skill (`/`)** | `/plan-prd` (`skills/plan-prd/SKILL.md`) | Phân rã tài liệu PRD thành danh sách ticket có Acceptance Criteria & phụ thuộc, cho bạn duyệt rồi đẩy lên Jira |
+| **User Skill (`/`)** | `/run-backlog` (`skills/run-backlog/SKILL.md`) | Chạy vòng lặp tuần tự lấy các ticket `ai-ready` chưa bị block trong backlog và thực thi trọn luồng `/ticket` |
 | **User Skill (`/`)** | `/ticket` (`skills/ticket/SKILL.md`) | Slash workflow điều phối trọn luồng từ đọc ticket → `jira-spec-analyst` → `jira-implementer` → `jira-verifier` → Draft PR → cập nhật Jira |
 | **User Skill (`/`)** | `/fix-review` (`skills/fix-review/SKILL.md`) | Slash workflow sửa PR theo review comments (chỉ nhận PR do bot tạo trên nhánh `ai/*`) |
-| **Model Skill** | `jira-ticket-workflow` (`skills/jira-ticket-workflow/SKILL.md`) | Bộ quy ước đặt tên branch/commit/PR, giới hạn vòng sửa, xử lý untrusted input và phân tách 3 Agent Presets |
+| **Model Skill** | `jira-ticket-workflow` (`skills/jira-ticket-workflow/SKILL.md`) | Bộ quy ước đặt tên branch/commit/PR, giới hạn vòng sửa, xử lý untrusted input và phân tách 4 Agent Presets |
+| **Agent Preset** | `jira-prd-planner` (`agent-presets/jira-prd-planner/`) | Subagent **100% READ-ONLY** đọc PRD + repo + backlog hiện có để tách thành các ticket nhỏ có phụ thuộc & Acceptance Criteria |
 | **Agent Preset** | `jira-spec-analyst` (`agent-presets/jira-spec-analyst/`) | Subagent **100% READ-ONLY** (`preset.yml` + `agent.cordis.yml` + `ROLE.md`): khóa cứng quyền sửa file, lệnh shell ghi và Jira write bằng `ctx.tools.restrict` + `ctx.tools.guard` |
 | **Agent Preset** | `jira-implementer` (`agent-presets/jira-implementer/`) | Subagent viết code + test trên nhánh `ai/*`: khóa quyền `git commit`, `git push`, `gh pr create` và Jira/lock tools |
 | **Agent Preset** | `jira-verifier` (`agent-presets/jira-verifier/`) | Subagent **100% READ-ONLY** kiểm chứng độc lập: khóa quyền sửa file & git write, chạy `verify_repo` và đối chiếu Acceptance Criteria |
@@ -98,6 +103,20 @@ Trong phiên DSH Web / TUI:
 Hoặc từ terminal tại repo đích:
 ```bash
 node D:/Harness/lib/cli.js preflight DEMO-1
+```
+
+### Phân rã PRD thành Jira Tickets (có bước duyệt)
+```text
+/plan-prd PRD.md KAN
+```
+
+### Chạy Loop Tự động Toàn bộ Backlog
+```text
+/run-backlog KAN 5
+```
+Hoặc từ terminal:
+```bash
+node lib/cli.js loop KAN --max 5
 ```
 
 ### Làm trọn một Jira Ticket (Interactive)
