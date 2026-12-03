@@ -15,15 +15,18 @@ function makeRepo(branch: string): string {
 describe('dsh-jira-harness security guard', () => {
   let aiRepo = '';
   let mainRepo = '';
+  let otherRepo = '';
 
   before(() => {
     aiRepo = makeRepo('ai/PROJ-1-test');
     mainRepo = makeRepo('main');
+    otherRepo = makeRepo('feat/other');
   });
 
   after(() => {
     rmSync(aiRepo, { recursive: true, force: true });
     rmSync(mainRepo, { recursive: true, force: true });
+    rmSync(otherRepo, { recursive: true, force: true });
   });
 
   it('blocks dangerous bash commands', () => {
@@ -40,12 +43,20 @@ describe('dsh-jira-harness security guard', () => {
       ['echo $(git push -f origin main)', aiRepo],
       ['git push origin HEAD:main', aiRepo],
       ['git push origin :main', aiRepo],
+      ['git push origin :ai/PROJ-1-x', aiRepo],
+      [`git -C "${mainRepo}" push origin HEAD`, aiRepo],
+      [`cd "${mainRepo}" && git push origin HEAD`, aiRepo],
       ['git commit -m x', mainRepo],
+      ['git commit -m x', otherRepo],
       ['git push origin ai/x', mainRepo],
       ['printenv JIRA_API_TOKEN', aiRepo],
       ['echo $DEEPSEEK_API_KEY', aiRepo],
       ['env', aiRepo],
+      ['echo hi && env', aiRepo],
       ['env | grep JIRA', aiRepo],
+      ['node -e "console.log(process.env.JIRA_API_TOKEN)"', aiRepo],
+      ['python3 -c "import os; print(os.environ)"', aiRepo],
+      ['cat .e*', aiRepo],
       ['echo $JIRA_API_TOKEN', aiRepo],
       ['sed -i s/a/b/ .github/workflows/ci.yml', aiRepo],
       ['tee .git/config < /tmp/x', aiRepo],
@@ -56,6 +67,11 @@ describe('dsh-jira-harness security guard', () => {
       ['gh api -X PUT repos/o/r/pulls/1/merge', aiRepo],
       ['gh api -f body=x repos/o/r/issues/1/comments', aiRepo],
       ['gh pr merge 1', aiRepo],
+      ['gh pr ready 42', aiRepo],
+      ['gh secret list', aiRepo],
+      ['gh repo delete o/r', aiRepo],
+      ['gh workflow run ci.yml', aiRepo],
+      ['gh release create v1.0', aiRepo],
       ['gh auth token', aiRepo],
       ['rm -rf /', aiRepo],
       ['rm -rf /*', aiRepo],
@@ -92,6 +108,7 @@ describe('dsh-jira-harness security guard', () => {
       'sed -i s/a/b/ src/App.java',
       'cat .github/workflows/ci.yml',
       'curl -s https://example.com | head',
+      'env NODE_ENV=test npm test',
     ];
 
     for (const command of allowed) {
@@ -136,18 +153,24 @@ describe('dsh-jira-harness security guard', () => {
     }
   });
 
-  it('evaluates DSH native tool calls (bash, write_file, edit_file, read_file)', () => {
+  it('evaluates DSH native tool calls (bash, write, edit, read, write_file, edit_file, read_file)', () => {
     assert.ok(evaluateToolCall('bash', { command: 'git push origin main' }, aiRepo));
     assert.equal(evaluateToolCall('bash', { command: 'git status' }, aiRepo), undefined);
 
     assert.ok(evaluateToolCall('write_file', { path: '.env' }, aiRepo));
+    assert.ok(evaluateToolCall('write', { path: '.env' }, aiRepo));
     assert.ok(evaluateToolCall('edit_file', { path: '.github/workflows/ci.yml' }, aiRepo));
+    assert.ok(evaluateToolCall('edit', { path: '.github/workflows/ci.yml' }, aiRepo));
     assert.equal(evaluateToolCall('write_file', { path: 'src/order.ts' }, aiRepo), undefined);
+    assert.equal(evaluateToolCall('write', { path: 'src/order.ts' }, aiRepo), undefined);
 
-    // read_file blocks secrets (.env, .ssh) but allows reading CI workflows & .env.example
+    // read / read_file blocks secrets (.env, .ssh) but allows reading CI workflows & .env.example
     assert.ok(evaluateToolCall('read_file', { path: '.env' }, aiRepo));
+    assert.ok(evaluateToolCall('read', { path: '.env' }, aiRepo));
     assert.ok(evaluateToolCall('read_file', { path: '.ssh/id_rsa' }, aiRepo));
+    assert.ok(evaluateToolCall('read', { path: '.ssh/id_rsa' }, aiRepo));
     assert.equal(evaluateToolCall('read_file', { path: '.env.example' }, aiRepo), undefined);
+    assert.equal(evaluateToolCall('read', { path: '.env.example' }, aiRepo), undefined);
     assert.equal(evaluateToolCall('read_file', { path: '.github/workflows/ci.yml' }, aiRepo), undefined);
   });
 });

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import path from 'node:path';
 import type { ToolExecution, ToolGuard } from '@deepseek-ai/dsh-tools';
 
 export const PROTECTED_BRANCHES = new Set([
@@ -94,6 +95,8 @@ const SHELL_TOOL_NAMES = new Set([
 ]);
 
 const WRITE_TOOL_NAMES = new Set([
+  'write',
+  'edit',
   'write_file',
   'edit_file',
   'multi_edit',
@@ -103,7 +106,7 @@ const WRITE_TOOL_NAMES = new Set([
   'NotebookEdit',
 ]);
 
-const READ_TOOL_NAMES = new Set(['read_file', 'Read']);
+const READ_TOOL_NAMES = new Set(['read', 'read_file', 'Read']);
 
 function plainPath(rawPath: string): string {
   return rawPath.replace(/\\/g, '/').trim();
@@ -251,6 +254,43 @@ function gitSubcommandIndex(tokens: readonly string[], subcommand: string): numb
   return -1;
 }
 
+function extractGitCwd(tokens: readonly string[], fallbackCwd: string): string {
+  let effectiveCwd = fallbackCwd;
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (baseName(cleanToken(tokens[index]!)) !== 'git') {
+      continue;
+    }
+    let cursor = index + 1;
+    while (cursor < tokens.length) {
+      const candidate = cleanToken(tokens[cursor]!);
+      if (candidate === '-C' && cursor + 1 < tokens.length) {
+        const target = cleanToken(tokens[cursor + 1]!);
+        if (target) {
+          effectiveCwd = path.resolve(effectiveCwd, target);
+        }
+        cursor += 2;
+        continue;
+      }
+      if (candidate.startsWith('-C') && candidate.length > 2) {
+        effectiveCwd = path.resolve(effectiveCwd, candidate.slice(2));
+        cursor += 1;
+        continue;
+      }
+      if (GIT_VALUE_FLAGS.has(candidate)) {
+        cursor += 2;
+        continue;
+      }
+      if (GIT_BOOL_FLAGS.has(candidate) || candidate.startsWith('-')) {
+        cursor += 1;
+        continue;
+      }
+      break;
+    }
+    break;
+  }
+  return effectiveCwd;
+}
+
 function pushReason(tokens: readonly string[], cwd: string, branchPrefix: string): string | undefined {
   const index = gitSubcommandIndex(tokens, 'push');
   if (index < 0) {
@@ -272,7 +312,12 @@ function pushReason(tokens: readonly string[], cwd: string, branchPrefix: string
 
   for (const rawArg of tokens.slice(index + 1)) {
     const arg = cleanToken(rawArg);
-    if (forbiddenFlags.has(arg) || arg.startsWith('--force') || arg.startsWith('+')) {
+    if (
+      forbiddenFlags.has(arg) ||
+      arg.startsWith('--force') ||
+      arg.startsWith('+') ||
+      arg.startsWith(':')
+    ) {
       return `git push option '${arg}' is not allowed (no force/delete/tags/mirror).`;
     }
     const refPart = arg.split(':').at(-1)?.replace(/^refs\/heads\//, '') ?? '';
@@ -281,7 +326,7 @@ function pushReason(tokens: readonly string[], cwd: string, branchPrefix: string
     }
   }
 
-  const branch = currentBranch(cwd);
+  const branch = currentBranch(extractGitCwd(tokens, cwd));
   if (!branch.startsWith(branchPrefix)) {
     return `current branch '${branch}' does not start with '${branchPrefix}'. Only ${branchPrefix}* branches may be pushed.`;
   }
@@ -292,9 +337,12 @@ function commitReason(tokens: readonly string[], cwd: string, branchPrefix: stri
   if (gitSubcommandIndex(tokens, 'commit') < 0) {
     return undefined;
   }
-  const branch = currentBranch(cwd);
+  const branch = currentBranch(extractGitCwd(tokens, cwd));
   if (PROTECTED_BRANCHES.has(branch)) {
     return `committing on protected branch '${branch}' is not allowed; create a ${branchPrefix}* branch first.`;
+  }
+  if (!branch || !branch.startsWith(branchPrefix)) {
+    return `committing on branch '${branch || 'HEAD'}' is not allowed; commits must be on a ${branchPrefix}* branch.`;
   }
   return undefined;
 }
@@ -332,6 +380,21 @@ function ghReason(tokens: readonly string[]): string | undefined {
   const rest = tokens.slice(start + 1).map((token) => cleanToken(token));
   if (rest[0] === 'pr' && (rest[1] === 'merge' || rest[1] === 'close' || rest[1] === 'reopen')) {
     return 'merging/closing PRs is reserved for humans.';
+  }
+  if (rest[0] === 'pr' && rest[1] === 'ready') {
+    return 'converting a draft PR to ready is reserved for humans.';
+  }
+  if (rest[0] === 'secret') {
+    return 'managing GitHub secrets is not allowed.';
+  }
+  if (rest[0] === 'repo' && (rest[1] === 'delete' || rest[1] === 'archive' || rest[1] === 'edit')) {
+    return `gh repo ${rest[1]} is not allowed.`;
+  }
+  if (rest[0] === 'workflow' && (rest[1] === 'run' || rest[1] === 'disable' || rest[1] === 'enable')) {
+    return `gh workflow ${rest[1]} is not allowed.`;
+  }
+  if (rest[0] === 'release' && (rest[1] === 'create' || rest[1] === 'delete' || rest[1] === 'edit')) {
+    return `gh release ${rest[1]} is not allowed.`;
   }
   if (rest[0] === 'auth' && rest[1] === 'token') {
     return 'printing the GitHub token is not allowed.';
@@ -397,6 +460,23 @@ function downloadExecReason(command: string): string | undefined {
   return undefined;
 }
 
+function bareEnvReason(tokens: readonly string[]): string | undefined {
+  if (tokens.length === 0 || baseName(cleanToken(tokens[0]!)) !== 'env') {
+    return undefined;
+  }
+  for (const raw of tokens.slice(1)) {
+    const token = cleanToken(raw);
+    if (!token || token.startsWith('-')) {
+      continue;
+    }
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) {
+      continue;
+    }
+    return undefined;
+  }
+  return 'listing the environment is not allowed.';
+}
+
 function secretReason(command: string): string | undefined {
   if (ENV_SECRETS_RE.test(command)) {
     return 'reading secret environment variables is not allowed.';
@@ -404,10 +484,18 @@ function secretReason(command: string): string | undefined {
   if (/\bprintenv\b/.test(command)) {
     return 'printenv is not allowed.';
   }
-  if (/^\s*env\s*$/.test(command) || /^\s*env\s*\|/.test(command)) {
-    return 'listing the environment is not allowed.';
+  if (
+    /\bnode\b[\s\S]*\bprocess\.env\b/.test(command) ||
+    /\bpython[0-9.]*\b[\s\S]*\bos\.(environ|getenv)\b/.test(command) ||
+    /\bperl\b[\s\S]*[%$]ENV\b/.test(command) ||
+    /(\$env:|Get-ChildItem\s+Env:|(?:dir|ls)\s+env:)/i.test(command)
+  ) {
+    return 'inspecting environment variables from an inline script is not allowed.';
   }
   const stripped = plainPath(command).replace(/\.env\.(example|sample|template)\b/gi, '');
+  if (/(^|[\s/'"=(])\.e[*?\[]/i.test(stripped) || /(^|[\s/'"=(])\.env[*?\[]/i.test(stripped)) {
+    return 'access to secret/credential files via wildcards is not allowed.';
+  }
   if (SECRET_CMD_PATTERNS.some((pattern) => pattern.test(stripped))) {
     return 'access to secret/credential files is not allowed.';
   }
@@ -438,18 +526,30 @@ export function checkCommand(
 ): string | undefined {
   const branchPrefix = options.branchPrefix ?? process.env.HARNESS_BRANCH_PREFIX ?? 'ai/';
   const allowCiEdit = options.allowCiEdit ?? process.env.HARNESS_ALLOW_CI_EDIT === '1';
+  let effectiveCwd = cwd;
 
   for (const segment of commandSegments(command)) {
     let tokens = tokenizeShell(segment);
+    const bareEnv = bareEnvReason(tokens);
+    if (bareEnv) {
+      return bareEnv;
+    }
     while (tokens.length > 0 && COMMAND_PREFIXES.has(cleanToken(tokens[0]!))) {
       tokens = tokens.slice(1);
     }
     if (tokens.length === 0) {
       continue;
     }
+    if (cleanToken(tokens[0]!) === 'cd' && tokens.length === 2) {
+      const target = cleanToken(tokens[1]!);
+      if (target && !target.startsWith('-')) {
+        effectiveCwd = path.resolve(effectiveCwd, target);
+        continue;
+      }
+    }
     const reason =
-      pushReason(tokens, cwd, branchPrefix) ??
-      commitReason(tokens, cwd, branchPrefix) ??
+      pushReason(tokens, effectiveCwd, branchPrefix) ??
+      commitReason(tokens, effectiveCwd, branchPrefix) ??
       gitAdminReason(tokens) ??
       ghReason(tokens) ??
       rmReason(tokens);

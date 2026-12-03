@@ -52,13 +52,30 @@ export function readLockMeta(dirPath: string): LockMeta | null {
   }
 }
 
+export function currentHost(): string {
+  return process.env.COMPUTERNAME || process.env.HOSTNAME || os.hostname() || '';
+}
+
+export function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 /**
  * Acquire an atomic directory-based per-ticket lock outside the target repository.
- * Stale locks older than `ttlMinutes` (default 120) are reclaimed automatically.
+ * Stale locks older than `ttlMinutes` (default 120) or held by a dead PID on the same host are reclaimed automatically.
  */
 export function acquireLock(rawKey: string, options: LockOptions = {}): AcquireLockResult {
   const target = lockPath(rawKey, options.stateDir);
   const ttlMinutes = options.ttlMinutes ?? 120;
+  const host = currentHost();
   mkdirSync(path.dirname(target), { recursive: true });
 
   try {
@@ -72,8 +89,11 @@ export function acquireLock(rawKey: string, options: LockOptions = {}): AcquireL
     const started = existing?.startedAt ?? 0;
     const nowSeconds = Date.now() / 1000;
     const ageMinutes = started > 0 ? (nowSeconds - started) / 60 : null;
+    const sameHostDead = Boolean(
+      existing && existing.host && existing.host === host && !isProcessAlive(existing.pid),
+    );
 
-    if (!started || (ageMinutes !== null && ageMinutes > ttlMinutes)) {
+    if (!started || (ageMinutes !== null && ageMinutes > ttlMinutes) || sameHostDead) {
       rmSync(target, { recursive: true, force: true });
       try {
         mkdirSync(target);
@@ -88,7 +108,7 @@ export function acquireLock(rawKey: string, options: LockOptions = {}): AcquireL
   const meta: LockMeta = {
     pid: process.pid,
     startedAt: Date.now() / 1000,
-    host: process.env.COMPUTERNAME || process.env.HOSTNAME || os.hostname() || '',
+    host,
   };
   writeFileSync(path.join(target, 'meta.json'), JSON.stringify(meta), 'utf8');
   return { acquired: true, meta, path: target };

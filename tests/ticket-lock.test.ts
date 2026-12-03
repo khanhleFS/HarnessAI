@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -48,6 +49,21 @@ describe('per-ticket lock', () => {
     writeFileSync(metaFile, JSON.stringify(meta), 'utf8');
 
     const reclaimed = acquireLock('PROJ-1', { stateDir: tempStateDir, ttlMinutes: 1 });
+    assert.equal(reclaimed.acquired, true);
+  });
+
+  it('reclaims fresh locks held by a dead PID on the same host', () => {
+    const deadChild = spawnSync(process.execPath, ['-e', ''], { stdio: 'ignore' });
+    assert.ok(deadChild.pid && deadChild.pid > 0);
+
+    acquireLock('PROJ-1', { stateDir: tempStateDir });
+    const metaFile = path.join(lockPath('PROJ-1', tempStateDir), 'meta.json');
+    const meta = JSON.parse(readFileSync(metaFile, 'utf8')) as Record<string, unknown>;
+    meta.pid = deadChild.pid;
+    meta.startedAt = Date.now() / 1000;
+    writeFileSync(metaFile, JSON.stringify(meta), 'utf8');
+
+    const reclaimed = acquireLock('PROJ-1', { stateDir: tempStateDir, ttlMinutes: 120 });
     assert.equal(reclaimed.acquired, true);
   });
 

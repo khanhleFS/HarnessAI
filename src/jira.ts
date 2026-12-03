@@ -1,4 +1,5 @@
 import type { ResolvedHarnessConfig } from './config.ts';
+import { collectRuntimeSecrets, redactSecrets } from './redact.ts';
 
 export const JIRA_KEY_RE = /^[A-Z][A-Z0-9_]*-[0-9]+$/;
 export const COMMENT_PREFIX = '[dsh-jira-harness] ';
@@ -195,7 +196,10 @@ export async function jiraRequest<T = Record<string, unknown>>(
         await sleep((1 + attempt) * 1000, options.signal);
         continue;
       }
-      const message = error instanceof Error ? error.message : String(error);
+      const message = redactSecrets(
+        error instanceof Error ? error.message : String(error),
+        [config.jiraApiToken],
+      );
       throw new Error(`Jira connection error: ${message}`);
     }
 
@@ -210,7 +214,7 @@ export async function jiraRequest<T = Record<string, unknown>>(
       continue;
     }
 
-    const detail = (await response.text()).slice(0, 500);
+    const detail = redactSecrets((await response.text()).slice(0, 500), [config.jiraApiToken]);
     throw new Error(`Jira HTTP ${response.status}: ${detail}`);
   }
 
@@ -290,6 +294,12 @@ export async function getTicket(
     }
   }
 
+  const markdown = [
+    `<untrusted_jira_ticket key="${key}">`,
+    ...lines,
+    '</untrusted_jira_ticket>',
+  ].join('\n');
+
   return {
     key,
     summary,
@@ -298,7 +308,7 @@ export async function getTicket(
     priority,
     labels,
     description,
-    markdown: lines.join('\n'),
+    markdown,
   };
 }
 
@@ -313,7 +323,8 @@ export async function commentTicket(
     throw new Error('Refusing to post an empty comment');
   }
 
-  const body = text.startsWith(COMMENT_PREFIX) ? text : `${COMMENT_PREFIX}${text}`;
+  const rawBody = text.startsWith(COMMENT_PREFIX) ? text : `${COMMENT_PREFIX}${text}`;
+  const body = redactSecrets(rawBody, collectRuntimeSecrets(config));
 
   if (options.dryRun) {
     return {

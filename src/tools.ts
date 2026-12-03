@@ -4,6 +4,7 @@ import { type HarnessPluginConfig, resolveHarnessConfig } from './config.ts';
 import { createToolGuard } from './guard.ts';
 import { commentTicket, getTicket, transitionTicket } from './jira.ts';
 import { runPreflight } from './preflight.ts';
+import { collectRuntimeSecrets, redactSecrets } from './redact.ts';
 import { acquireLock, getLockStatus, releaseLock } from './ticket-lock.ts';
 import { verifyRepo } from './verify.ts';
 
@@ -224,9 +225,14 @@ export function registerHarnessTools(ctx: Context, pluginConfig: HarnessPluginCo
       timeoutMs: 600_000,
       async execute(rawArgs: unknown, exec: ToolRunContext) {
         const args = (rawArgs ?? {}) as Record<string, unknown>;
+        const sessionCwd = sessionCwdOf(exec.agent);
         const targetCwd =
-          typeof args.cwd === 'string' && args.cwd.trim() ? args.cwd : sessionCwdOf(exec.agent);
-        const res = await verifyRepo(targetCwd, exec.signal);
+          typeof args.cwd === 'string' && args.cwd.trim() ? args.cwd : sessionCwd;
+        const resolved = resolveHarnessConfig(pluginConfig, sessionCwd);
+        const res = await verifyRepo(targetCwd, exec.signal, {
+          allowedRoot: sessionCwd,
+          extraSecrets: collectRuntimeSecrets(resolved),
+        });
         return `EXIT_CODE: ${res.exitCode}\nSTATUS: ${res.status}\n${res.summary}`;
       },
     }),
@@ -257,7 +263,7 @@ export function registerHarnessTools(ctx: Context, pluginConfig: HarnessPluginCo
         const cwd = sessionCwdOf(exec.agent);
         const resolved = resolveHarnessConfig(pluginConfig, cwd);
         const report = await runPreflight(key, resolved, cwd, exec.signal);
-        return report.formatted;
+        return redactSecrets(report.formatted, collectRuntimeSecrets(resolved));
       },
     }),
   );

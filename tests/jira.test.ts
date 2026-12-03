@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { resolveHarnessConfig } from '../src/config.ts';
 import {
   bodyAlreadyPosted,
   clip,
+  commentTicket,
   isCurrentStatus,
   resolveBaseUrl,
   toText,
@@ -92,5 +94,28 @@ describe('jira client pure helpers', () => {
       resolveBaseUrl({ jiraBaseUrl: 'http://localhost:8080/', allowHttp: true }),
       'http://localhost:8080',
     );
+  });
+
+  it('redacts runtime secrets and token patterns from outbound Jira comments', async () => {
+    const config = resolveHarnessConfig(
+      {
+        jiraBaseUrl: 'https://acme.atlassian.net',
+        jiraEmail: 'bot@acme.com',
+        jiraApiToken: 'super-secret-jira-token-123',
+      },
+      process.cwd(),
+      {},
+    );
+    const res = await commentTicket(
+      'PROJ-12',
+      'leaked super-secret-jira-token-123 and ghp_1234567890abcdefghij123456 and sk-1234567890abcdefghij123456',
+      config,
+      { dryRun: true },
+    );
+    assert.equal(res.status, 'dry_run');
+    assert.equal(res.message.includes('super-secret-jira-token-123'), false);
+    assert.equal(res.message.includes('ghp_1234567890abcdefghij123456'), false);
+    assert.equal(res.message.includes('sk-1234567890abcdefghij123456'), false);
+    assert.match(res.message, /\[REDACTED\]/);
   });
 });

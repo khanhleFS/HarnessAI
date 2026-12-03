@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { collectRuntimeSecrets, redactSecrets, sanitizeChildEnv } from './redact.ts';
 
 export interface VerifyCommandResult {
   command: string;
@@ -15,6 +16,11 @@ export interface VerifyRepoResult {
   cwd: string;
   commands: VerifyCommandResult[];
   summary: string;
+}
+
+export interface VerifyRepoOptions {
+  allowedRoot?: string;
+  extraSecrets?: readonly string[];
 }
 
 function hasNpmScript(pkgJsonPath: string, scriptName: string): boolean {
@@ -37,15 +43,19 @@ async function runSingleCommand(
   const display = [exe, ...args].join(' ');
   const isWin = process.platform === 'win32';
 
+  const childEnv = sanitizeChildEnv(process.env);
+
   return await new Promise<VerifyCommandResult>((resolve) => {
     const child = isWin
       ? spawn('cmd.exe', ['/d', '/s', '/c', display], {
           cwd,
+          env: childEnv,
           signal,
           stdio: ['ignore', 'pipe', 'pipe'],
         })
       : spawn(exe, args, {
           cwd,
+          env: childEnv,
           signal,
           stdio: ['ignore', 'pipe', 'pipe'],
         });
@@ -80,6 +90,16 @@ function tailLines(text: string, maxLines = 40): string {
   return `…[${lines.length - maxLines} earlier lines omitted]\n${lines.slice(-maxLines).join('\n')}`;
 }
 
+function isWithinRoot(targetDir: string, rootDir: string): boolean {
+  const normTarget = process.platform === 'win32' ? targetDir.toLowerCase() : targetDir;
+  const normRoot = process.platform === 'win32' ? rootDir.toLowerCase() : rootDir;
+  if (normTarget === normRoot) {
+    return true;
+  }
+  const prefix = normRoot.endsWith(path.sep) ? normRoot : `${normRoot}${path.sep}`;
+  return normTarget.startsWith(prefix);
+}
+
 /**
  * Fixed verification entry point (cross-platform TypeScript replacement for `verify.sh`).
  * Exit codes: 0 = PASS, 1 = FAIL, 2 = NO_BUILD_FILE.
@@ -87,8 +107,21 @@ function tailLines(text: string, maxLines = 40): string {
 export async function verifyRepo(
   rawCwd?: string,
   signal?: AbortSignal,
+  options: VerifyRepoOptions = {},
 ): Promise<VerifyRepoResult> {
   const cwd = path.resolve(rawCwd || process.env.HARNESS_REPO_DIR || process.cwd());
+  if (options.allowedRoot) {
+    const root = path.resolve(options.allowedRoot);
+    if (!isWithinRoot(cwd, root)) {
+      return {
+        status: 'FAIL',
+        exitCode: 1,
+        cwd,
+        commands: [],
+        summary: `Refusing to verify directory outside active repository root (${root}): ${cwd}`,
+      };
+    }
+  }
   if (!existsSync(cwd)) {
     return {
       status: 'NO_BUILD_FILE',
@@ -106,6 +139,8 @@ export async function verifyRepo(
   const packageJson = path.join(cwd, 'package.json');
   const pyprojectToml = path.join(cwd, 'pyproject.toml');
   const setupPy = path.join(cwd, 'setup.py');
+  const goMod = path.join(cwd, 'go.mod');
+  const cargoToml = path.join(cwd, 'Cargo.toml');
 
   const planned: Array<{ exe: string; args: string[] }> = [];
 
@@ -117,6 +152,9 @@ export async function verifyRepo(
       args: ['--quiet', 'check'],
     });
   } else if (existsSync(packageJson)) {
+    if (hasNpmScript(packageJson, 'typecheck')) {
+      planned.push({ exe: 'npm', args: ['run', 'typecheck'] });
+    }
     if (hasNpmScript(packageJson, 'test')) {
       planned.push({ exe: 'npm', args: ['test'] });
     }
@@ -129,28 +167,40 @@ export async function verifyRepo(
         exitCode: 2,
         cwd,
         commands: [],
-        summary: 'package.json found, but neither "test" nor "build" script is defined.',
+        summary: 'package.json found, but none of "typecheck", "test", or "build" scripts are defined.',
       };
     }
   } else if (existsSync(pyprojectToml) || existsSync(setupPy)) {
     const pyExe = process.platform === 'win32' ? 'python' : 'python3';
     planned.push({ exe: pyExe, args: ['-m', 'pytest', '-q'] });
+  } else if (existsSync(goMod)) {
+    planned.push({ exe: 'go', args: ['test', './...'] });
+  } else if (existsSync(cargoToml)) {
+    planned.push({ exe: 'cargo', args: ['test'] });
   } else {
     return {
       status: 'NO_BUILD_FILE',
       exitCode: 2,
       cwd,
       commands: [],
-      summary: 'No known build file (pom.xml, gradlew, package.json, pyproject.toml, setup.py).',
+      summary:
+        'No known build file (pom.xml, gradlew, package.json, pyproject.toml, setup.py, go.mod, Cargo.toml).',
     };
   }
 
+  const secrets = [...collectRuntimeSecrets(undefined, process.env), ...(options.extraSecrets ?? [])];
   const results: VerifyCommandResult[] = [];
   let failed = false;
   const reportLines: string[] = [];
 
   for (const step of planned) {
-    const result = await runSingleCommand(step.exe, step.args, cwd, signal);
+    const rawResult = await runSingleCommand(step.exe, step.args, cwd, signal);
+    const result: VerifyCommandResult = {
+      command: rawResult.command,
+      exitCode: rawResult.exitCode,
+      stdout: redactSecrets(rawResult.stdout, secrets),
+      stderr: redactSecrets(rawResult.stderr, secrets),
+    };
     results.push(result);
     reportLines.push(`CMD: ${result.command}`);
     const combinedOut = [tailLines(result.stdout, 30), tailLines(result.stderr, 30)]
@@ -173,6 +223,6 @@ export async function verifyRepo(
     exitCode: failed ? 1 : 0,
     cwd,
     commands: results,
-    summary: reportLines.join('\n'),
+    summary: redactSecrets(reportLines.join('\n'), secrets),
   };
 }

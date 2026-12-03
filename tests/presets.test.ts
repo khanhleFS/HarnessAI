@@ -1,235 +1,318 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, describe, it } from 'node:test';
+import { describe, it } from 'node:test';
 import { Context } from '@deepseek-ai/cordis';
-import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { CallId } from '@deepseek-ai/dsh-llm';
 import { createScope } from '@deepseek-ai/dsh-scope';
-import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt';
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
+import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 import ToolRegistry, { defineTool } from '@deepseek-ai/dsh-tools';
-import dshJiraHarness, {
-  installAgentPresets,
-  listBundledPresets,
-  loadSkillMarkdown,
-} from '../src/index.ts';
-import implementerRole from '../src/roles/implementer.ts';
-import specAnalystRole from '../src/roles/spec-analyst.ts';
-import verifierRole from '../src/roles/verifier.ts';
+import { BUNDLED_PRESET_IDS, installAgentPresets, listBundledPresets } from '../src/presets.ts';
+import implementerRole, { IMPLEMENTER_ROLE } from '../src/roles/implementer.ts';
+import {
+  checkRoleBashCommand,
+  createRoleGuard,
+  loadRoleMarkdown,
+} from '../src/roles/shared.ts';
+import specAnalystRole, { SPEC_ANALYST_ROLE } from '../src/roles/spec-analyst.ts';
+import verifierRole, { VERIFIER_ROLE } from '../src/roles/verifier.ts';
 
-function fakeAgent(id: string, cwd: string): Agent {
-  return {
-    id,
-    session: {
-      header: { cwd },
-    },
-  } as unknown as Agent;
+function createRoleTestContext(): Context {
+  const ctx = new Context();
+  return ctx;
 }
 
-describe('SKILL.md files and DSH Agent Presets', () => {
-  let ctx: Context;
-  let aiRepo = '';
-  let tempPresetsDir = '';
-  let analystAgent: Agent;
-  let implementerAgent: Agent;
-  let verifierAgent: Agent;
+async function setupRoleContext(
+  rolePlugin: typeof specAnalystRole | typeof implementerRole | typeof verifierRole,
+): Promise<{ tools: ToolRegistry; agent: object }> {
+  const ctx = createRoleTestContext();
+  await ctx.plugin(SystemPrompt);
+  await ctx.plugin(ToolRegistry);
 
-  before(async () => {
-    aiRepo = mkdtempSync(path.join(os.tmpdir(), 'dsh-presets-repo-'));
-    tempPresetsDir = mkdtempSync(path.join(os.tmpdir(), 'dsh-presets-install-'));
-    execFileSync('git', ['init', '-q', '-b', 'ai/PROJ-77-feature'], { cwd: aiRepo });
+  const registerDummy = (name: string, argName?: string) => {
+    ctx.tools.register(
+      defineTool({
+        name,
+        description: `Dummy ${name} tool`,
+        parameters: argName ? { [argName]: { type: 'string' } } : {},
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: String(value) }],
+        },
+        async execute(args: Record<string, unknown>) {
+          return `ok:${name}:${argName ? String(args[argName] ?? '') : ''}`;
+        },
+      }),
+    );
+  };
 
-    ctx = new Context();
-    await ctx.plugin(SystemPrompt, { persona: 'Default host persona.' });
-    await ctx.plugin(ToolRegistry);
+  registerDummy('bash', 'command');
+  registerDummy('read', 'path');
+  registerDummy('write', 'path');
+  registerDummy('edit', 'path');
+  registerDummy('write_file', 'path');
+  registerDummy('jira_get', 'key');
+  registerDummy('jira_comment', 'key');
+  registerDummy('jira_transition', 'key');
+  registerDummy('ticket_lock', 'key');
+  registerDummy('verify_repo', 'cwd');
 
-    for (const toolName of ['bash', 'read_file', 'write_file', 'edit_file'] as const) {
-      ctx.tools.register(
-        defineTool({
-          name: toolName,
-          description: `Mock ${toolName} tool`,
-          parameters: {
-            command: { type: 'string' },
-            path: { type: 'string' },
-            cwd: { type: 'string' },
-          },
-          output: {
-            schema: { type: 'string' },
-            render: (_args, value) => [{ type: 'text', text: value }],
-          },
-          async execute(args) {
-            return `${toolName}:ok:${args.command ?? args.path ?? ''}`;
-          },
-        }),
-      );
-    }
+  const agent = { role: rolePlugin.name };
+  const agentScope = createScope(ctx, agent);
+  await agentScope.ctx.plugin(rolePlugin);
+  return { tools: ctx.tools, agent };
+}
 
-    await ctx.plugin(dshJiraHarness, { branchPrefix: 'ai/' });
-
-    analystAgent = fakeAgent('session-analyst', aiRepo);
-    implementerAgent = fakeAgent('session-impl', aiRepo);
-    verifierAgent = fakeAgent('session-verifier', aiRepo);
-
-    const analystScope = createScope(ctx, analystAgent);
-    await analystScope.ctx.plugin(specAnalystRole);
-
-    const implementerScope = createScope(ctx, implementerAgent);
-    await implementerScope.ctx.plugin(implementerRole);
-
-    const verifierScope = createScope(ctx, verifierAgent);
-    await verifierScope.ctx.plugin(verifierRole);
-  });
-
-  after(() => {
-    rmSync(aiRepo, { recursive: true, force: true });
-    rmSync(tempPresetsDir, { recursive: true, force: true });
-  });
-
-  it('loads all 3 SKILL.md files from disk with frontmatter policies', () => {
-    const workflow = loadSkillMarkdown('jira-ticket-workflow');
-    assert.ok(existsSync(workflow.filePath));
-    assert.equal(workflow.invocation.modelInvocable, true);
-    assert.equal(workflow.invocation.userInvocable, false);
-
-    const ticket = loadSkillMarkdown('ticket');
-    assert.ok(existsSync(ticket.filePath));
-    assert.equal(ticket.invocation.modelInvocable, false);
-    assert.equal(ticket.invocation.userInvocable, true);
-
-    const fixReview = loadSkillMarkdown('fix-review');
-    assert.ok(existsSync(fixReview.filePath));
-    assert.equal(fixReview.invocation.modelInvocable, false);
-    assert.equal(fixReview.invocation.userInvocable, true);
-  });
-
-  it('lists and installs all 3 bundled Agent Presets (preset.yml, agent.cordis.yml, ROLE.md)', () => {
+describe('dsh-jira-harness bundled presets & installer', () => {
+  it('lists all 3 bundled presets with existing files and non-empty ROLE.md', () => {
     const presets = listBundledPresets();
-    assert.equal(presets.length, 3);
+    assert.deepEqual(
+      presets.map((p) => p.id),
+      [...BUNDLED_PRESET_IDS],
+    );
 
-    const installed = installAgentPresets({ targetPresetsDir: tempPresetsDir });
-    assert.deepEqual(installed.installed, [
-      'jira-spec-analyst',
-      'jira-implementer',
-      'jira-verifier',
-    ]);
-
-    for (const id of installed.installed) {
-      assert.ok(existsSync(path.join(tempPresetsDir, id, 'preset.yml')));
-      assert.ok(existsSync(path.join(tempPresetsDir, id, 'agent.cordis.yml')));
-      assert.ok(existsSync(path.join(tempPresetsDir, id, 'ROLE.md')));
+    for (const preset of presets) {
+      assert.ok(preset.name.length > 0, `Missing name for ${preset.id}`);
+      assert.ok(preset.description.length > 0, `Missing description for ${preset.id}`);
+      assert.equal(existsSync(preset.presetYmlPath), true, `Missing ${preset.presetYmlPath}`);
+      assert.equal(existsSync(preset.cordisYmlPath), true, `Missing ${preset.cordisYmlPath}`);
+      assert.equal(existsSync(preset.roleMdPath), true, `Missing ${preset.roleMdPath}`);
+      assert.ok(loadRoleMarkdown(preset.id).length > 0, `Empty ROLE.md for ${preset.id}`);
     }
   });
 
-  it('shadows deployment:persona per preset scope from ROLE.md without affecting global prompt', async () => {
-    const globalPrompt = renderPrompt(await ctx.systemPrompt.assemble());
-    assert.match(globalPrompt, /Default host persona\./);
+  it('installs all 3 presets into <dshHome>/.agent-presets/', () => {
+    const tempHome = mkdtempSync(path.join(os.tmpdir(), 'dsh-presets-test-'));
+    try {
+      const result = installAgentPresets({ dshHome: tempHome });
+      assert.deepEqual(result.installed, [...BUNDLED_PRESET_IDS]);
+      for (const id of BUNDLED_PRESET_IDS) {
+        const destDir = path.join(tempHome, '.agent-presets', id);
+        assert.equal(existsSync(path.join(destDir, 'preset.yml')), true);
+        assert.equal(existsSync(path.join(destDir, 'agent.cordis.yml')), true);
+        assert.equal(existsSync(path.join(destDir, 'ROLE.md')), true);
+      }
+    } finally {
+      rmSync(tempHome, { recursive: true, force: true });
+    }
+  });
+});
 
-    const analystPrompt = renderPrompt(await ctx.systemPrompt.assemble({ scope: analystAgent }));
-    assert.match(analystPrompt, /Jira Spec Analyst/);
-    assert.doesNotMatch(analystPrompt, /Default host persona\./);
+describe('dsh-jira-harness role guards (unit)', () => {
+  it('checkRoleBashCommand enforces read-only boundaries on spec-analyst and verifier', () => {
+    for (const role of ['spec-analyst', 'verifier'] as const) {
+      for (const blocked of [
+        'git commit -m "wip"',
+        'git -C /tmp/repo commit -m "wip"',
+        'git checkout -b ai/DEMO-1',
+        'git add .',
+        'rm -rf tmp',
+        'touch foo.txt',
+        "sed -i 's/a/b/' file.ts",
+        'echo hi > out.txt',
+        'gh pr create --title x',
+        'gh pr merge 12',
+        'gh pr close 12',
+      ]) {
+        const reason = checkRoleBashCommand(role, blocked);
+        assert.ok(reason, `Expected ${role} to block: ${blocked}`);
+      }
 
-    const verifierPrompt = renderPrompt(await ctx.systemPrompt.assemble({ scope: verifierAgent }));
-    assert.match(verifierPrompt, /Jira Verifier/);
+      for (const allowed of [
+        'git status --short',
+        'git diff',
+        'git -C /tmp/repo log -n 5',
+        'echo ok >/dev/null 2>&1',
+      ]) {
+        assert.equal(checkRoleBashCommand(role, allowed), undefined, `Expected ${role} to allow: ${allowed}`);
+      }
+    }
   });
 
-  it('enforces scoped ctx.tools.restrict visibility for each preset', () => {
-    const analystTools = ctx.tools.schemas(analystAgent).map((s) => s.name);
-    assert.ok(analystTools.includes('read_file'));
-    assert.ok(analystTools.includes('bash'));
-    assert.ok(analystTools.includes('jira_get'));
-    assert.ok(!analystTools.includes('write_file'));
-    assert.ok(!analystTools.includes('edit_file'));
-    assert.ok(!analystTools.includes('jira_comment'));
-    assert.ok(!analystTools.includes('ticket_lock'));
-    assert.ok(!analystTools.includes('verify_repo'));
+  it('checkRoleBashCommand prevents implementer from committing, pushing, branching, or PR ops', () => {
+    for (const blocked of [
+      'git commit -m "feat"',
+      'git -C /tmp/repo commit -m "feat"',
+      'git push -u origin HEAD',
+      'git -C /tmp/repo push origin HEAD',
+      'git checkout -b ai/new',
+      'git switch -c ai/new',
+      'gh pr create --draft',
+      'gh pr merge 5',
+      'gh pr close 5',
+    ]) {
+      const reason = checkRoleBashCommand('implementer', blocked);
+      assert.ok(reason, `Expected implementer to block: ${blocked}`);
+    }
 
-    const implementerTools = ctx.tools.schemas(implementerAgent).map((s) => s.name);
-    assert.ok(implementerTools.includes('write_file'));
-    assert.ok(implementerTools.includes('edit_file'));
-    assert.ok(!implementerTools.includes('jira_comment'));
-    assert.ok(!implementerTools.includes('jira_transition'));
-    assert.ok(!implementerTools.includes('ticket_lock'));
-
-    const verifierTools = ctx.tools.schemas(verifierAgent).map((s) => s.name);
-    assert.ok(verifierTools.includes('verify_repo'));
-    assert.ok(verifierTools.includes('read_file'));
-    assert.ok(!verifierTools.includes('write_file'));
-    assert.ok(!verifierTools.includes('edit_file'));
-    assert.ok(!verifierTools.includes('jira_comment'));
+    for (const allowed of [
+      'git status --short',
+      'git diff',
+      'git add src/index.ts',
+      'npm test',
+    ]) {
+      assert.equal(checkRoleBashCommand('implementer', allowed), undefined, `Expected implementer to allow: ${allowed}`);
+    }
   });
 
-  it('enforces scoped monotonic ctx.tools.guard per role on bash and file tools', async () => {
+  it('createRoleGuard blocks denied tools per role including lowercase write/edit', () => {
+    const exec = (name: string): ToolExecution => ({
+      callId: `c-${name}` as CallId,
+      rootCallId: `c-${name}` as CallId,
+      name,
+      arguments: {},
+      signal: new AbortController().signal,
+      token: undefined as never,
+    });
+
+    const specGuard = createRoleGuard(SPEC_ANALYST_ROLE);
+    for (const tool of ['write', 'edit', 'write_file', 'edit_file', 'jira_comment', 'jira_transition', 'ticket_lock', 'verify_repo']) {
+      assert.match(specGuard(exec(tool)) ?? '', /BLOCKED/);
+    }
+    assert.equal(specGuard(exec('read')), undefined);
+    assert.equal(specGuard(exec('jira_get')), undefined);
+
+    const verifierGuard = createRoleGuard(VERIFIER_ROLE);
+    for (const tool of ['write', 'edit', 'write_file', 'edit_file', 'jira_comment', 'jira_transition', 'ticket_lock']) {
+      assert.match(verifierGuard(exec(tool)) ?? '', /BLOCKED/);
+    }
+    assert.equal(verifierGuard(exec('verify_repo')), undefined);
+    assert.equal(verifierGuard(exec('read')), undefined);
+    assert.equal(verifierGuard(exec('jira_get')), undefined);
+
+    const implGuard = createRoleGuard(IMPLEMENTER_ROLE);
+    for (const tool of ['jira_comment', 'jira_transition', 'ticket_lock']) {
+      assert.match(implGuard(exec(tool)) ?? '', /BLOCKED/);
+    }
+    for (const tool of ['write', 'edit', 'write_file', 'edit_file', 'verify_repo']) {
+      assert.equal(implGuard(exec(tool)), undefined);
+    }
+  });
+});
+
+describe('dsh-jira-harness role plugins (Cordis runtime)', () => {
+  it('jira-spec-analyst enforces read-only tools and blocks git -C commit in Cordis', async () => {
+    const { tools, agent } = await setupRoleContext(specAnalystRole);
     const signal = new AbortController().signal;
 
-    // 1. spec-analyst cannot redirect output to files or commit via bash, but can run read-only git
-    const analystWriteBash = await ctx.tools.execute({
-      callId: 'c-1' as CallId,
-      name: 'bash',
-      arguments: { command: 'echo hacked > src/app.ts', cwd: aiRepo },
-      agent: analystAgent,
-      signal,
-    });
-    assert.equal(analystWriteBash.isError, true);
-    assert.match(analystWriteBash.error.message, /spec-analyst/);
+    for (const denied of ['write', 'edit', 'write_file', 'jira_comment', 'jira_transition', 'ticket_lock', 'verify_repo']) {
+      const res = await tools.execute({
+        callId: `spec-deny-${denied}` as CallId,
+        name: denied,
+        arguments: { path: 'a.ts', key: 'DEMO-1', cwd: '.' },
+        signal,
+        agent: agent as never,
+      });
+      assert.equal(res.isError, true, `Expected spec-analyst to block ${denied}`);
+    }
 
-    const analystReadBash = await ctx.tools.execute({
-      callId: 'c-2' as CallId,
+    const bashBlocked = await tools.execute({
+      callId: 'spec-bash-deny' as CallId,
       name: 'bash',
-      arguments: { command: 'git status --short 2>/dev/null', cwd: aiRepo },
-      agent: analystAgent,
+      arguments: { command: 'git -C repo commit -m x' },
       signal,
+      agent: agent as never,
     });
-    assert.equal(analystReadBash.isError, false);
+    assert.equal(bashBlocked.isError, true);
 
-    // 2. implementer CAN edit source files, but CANNOT git commit or git push
-    const implWrite = await ctx.tools.execute({
-      callId: 'c-3' as CallId,
-      name: 'write_file',
-      arguments: { path: 'src/feature.ts' },
-      agent: implementerAgent,
+    const readOk = await tools.execute({
+      callId: 'spec-read' as CallId,
+      name: 'read',
+      arguments: { path: 'README.md' },
       signal,
+      agent: agent as never,
     });
-    assert.equal(implWrite.isError, false);
+    assert.equal(readOk.isError, false);
 
-    const implCommit = await ctx.tools.execute({
-      callId: 'c-4' as CallId,
+    const jiraGetOk = await tools.execute({
+      callId: 'spec-jira' as CallId,
+      name: 'jira_get',
+      arguments: { key: 'DEMO-1' },
+      signal,
+      agent: agent as never,
+    });
+    assert.equal(jiraGetOk.isError, false);
+  });
+
+  it('jira-verifier enforces read-only file tools while allowing verify_repo in Cordis', async () => {
+    const { tools, agent } = await setupRoleContext(verifierRole);
+    const signal = new AbortController().signal;
+
+    for (const denied of ['write', 'edit', 'write_file', 'jira_comment', 'jira_transition', 'ticket_lock']) {
+      const res = await tools.execute({
+        callId: `ver-deny-${denied}` as CallId,
+        name: denied,
+        arguments: { path: 'a.ts', key: 'DEMO-1' },
+        signal,
+        agent: agent as never,
+      });
+      assert.equal(res.isError, true, `Expected verifier to block ${denied}`);
+    }
+
+    const bashBlocked = await tools.execute({
+      callId: 'ver-bash-deny' as CallId,
       name: 'bash',
-      arguments: { command: 'git commit -m "[PROJ-77] wip"', cwd: aiRepo },
-      agent: implementerAgent,
+      arguments: { command: 'git -C repo commit -m x' },
       signal,
+      agent: agent as never,
     });
-    assert.equal(implCommit.isError, true);
-    assert.match(implCommit.error.message, /implementer/);
+    assert.equal(bashBlocked.isError, true);
 
-    // 3. verifier CANNOT run sed -i or write_file, but CAN run git diff
-    const verifierMutate = await ctx.tools.execute({
-      callId: 'c-5' as CallId,
-      name: 'bash',
-      arguments: { command: 'sed -i s/a/b/ src/feature.ts', cwd: aiRepo },
-      agent: verifierAgent,
-      signal,
-    });
-    assert.equal(verifierMutate.isError, true);
-    assert.match(verifierMutate.error.message, /verifier/);
+    for (const allowed of [
+      { name: 'read', arguments: { path: 'README.md' } },
+      { name: 'jira_get', arguments: { key: 'DEMO-1' } },
+      { name: 'verify_repo', arguments: { cwd: '.' } },
+    ]) {
+      const res = await tools.execute({
+        callId: `ver-ok-${allowed.name}` as CallId,
+        name: allowed.name,
+        arguments: allowed.arguments,
+        signal,
+        agent: agent as never,
+      });
+      assert.equal(res.isError, false, `Expected verifier to allow ${allowed.name}`);
+    }
+  });
 
-    const verifierDiff = await ctx.tools.execute({
-      callId: 'c-6' as CallId,
-      name: 'bash',
-      arguments: { command: 'git diff --stat', cwd: aiRepo },
-      agent: verifierAgent,
-      signal,
-    });
-    assert.equal(verifierDiff.isError, false);
+  it('jira-implementer allows write/edit/verify_repo while blocking orchestrator tools & git commit/push in Cordis', async () => {
+    const { tools, agent } = await setupRoleContext(implementerRole);
+    const signal = new AbortController().signal;
 
-    // 4. Unscoped orchestrator CAN still git commit on ai/* branch
-    const orchestratorCommit = await ctx.tools.execute({
-      callId: 'c-7' as CallId,
+    for (const denied of ['jira_comment', 'jira_transition', 'ticket_lock']) {
+      const res = await tools.execute({
+        callId: `impl-deny-${denied}` as CallId,
+        name: denied,
+        arguments: { key: 'DEMO-1' },
+        signal,
+        agent: agent as never,
+      });
+      assert.equal(res.isError, true, `Expected implementer to block ${denied}`);
+    }
+
+    const bashBlocked = await tools.execute({
+      callId: 'impl-bash-deny' as CallId,
       name: 'bash',
-      arguments: { command: 'git commit -m "[PROJ-77] done"', cwd: aiRepo },
+      arguments: { command: 'git -C repo commit -m x' },
       signal,
+      agent: agent as never,
     });
-    assert.equal(orchestratorCommit.isError, false);
+    assert.equal(bashBlocked.isError, true);
+
+    for (const allowed of [
+      { name: 'write', arguments: { path: 'src/a.ts' } },
+      { name: 'edit', arguments: { path: 'src/a.ts' } },
+      { name: 'verify_repo', arguments: { cwd: '.' } },
+    ]) {
+      const res = await tools.execute({
+        callId: `impl-ok-${allowed.name}` as CallId,
+        name: allowed.name,
+        arguments: allowed.arguments,
+        signal,
+        agent: agent as never,
+      });
+      assert.equal(res.isError, false, `Expected implementer to allow ${allowed.name}`);
+    }
   });
 });

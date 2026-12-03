@@ -3,13 +3,20 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveHarnessConfig } from './config.ts';
+import { resolveHarnessConfig, type ResolvedHarnessConfig } from './config.ts';
 import { commentTicket, getTicket, transitionTicket, validateKey } from './jira.ts';
 import { runPreflight } from './preflight.ts';
 import { installAgentPresets, listBundledPresets } from './presets.ts';
+import { collectRuntimeSecrets, redactSecrets } from './redact.ts';
 import { renderHeadlessTicketPrompt } from './skills.ts';
-import { acquireLock, getLockStatus, releaseLock } from './ticket-lock.ts';
+import { acquireLock, currentHost, getLockStatus, isProcessAlive, releaseLock } from './ticket-lock.ts';
 import { verifyRepo } from './verify.ts';
+import {
+  cleanupTicketWorktree,
+  isWorktreeClean,
+  prepareTicketWorktree,
+  type TicketWorktreeResult,
+} from './worktree.ts';
 
 const USAGE = `Usage:
   dsh-jira-harness preflight <PROJ-123>
@@ -20,11 +27,28 @@ const USAGE = `Usage:
   dsh-jira-harness verify [repo-dir]
   dsh-jira-harness install-presets [dsh-home]
   dsh-jira-harness presets
-  dsh-jira-harness headless <PROJ-123> [--json]
+  dsh-jira-harness headless <PROJ-123> [--json] [--worktree]
 `;
 
-async function runHeadless(rawKey: string, jsonOutput: boolean): Promise<number> {
+async function runHeadless(
+  rawKey: string,
+  options: { jsonOutput: boolean; useWorktree: boolean },
+  config: ResolvedHarnessConfig,
+): Promise<number> {
   const key = validateKey(rawKey);
+  const { jsonOutput, useWorktree } = options;
+
+  const existing = getLockStatus(key, { stateDir: config.stateDir });
+  if (existing) {
+    const ageMinutes = (Date.now() / 1000 - existing.startedAt) / 60;
+    const isFresh = ageMinutes <= config.lockTtlMinutes;
+    const otherHostOrAlive = !existing.host || existing.host !== currentHost() || isProcessAlive(existing.pid);
+    if (isFresh && otherHostOrAlive) {
+      console.error(`Ticket ${key} is already locked by pid ${existing.pid}.`);
+      return 3;
+    }
+  }
+
   const prompt = renderHeadlessTicketPrompt(key);
   const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const patchPath = process.env.DSH_PATCH_FILE || path.join(pkgRoot, 'cordis.patch.yml');
@@ -46,18 +70,64 @@ async function runHeadless(rawKey: string, jsonOutput: boolean): Promise<number>
   const timeoutSec = Number.parseInt(process.env.HARNESS_TIMEOUT ?? '1800', 10);
   const timeoutMs = Number.isFinite(timeoutSec) && timeoutSec > 0 ? timeoutSec * 1000 : 1_800_000;
 
+  let worktree: TicketWorktreeResult | undefined;
+  let spawnCwd = process.cwd();
+  if (useWorktree) {
+    worktree = prepareTicketWorktree({
+      repoRoot: process.cwd(),
+      key,
+      stateDir: config.stateDir,
+      branchPrefix: config.branchPrefix,
+    });
+    spawnCwd = worktree.worktreePath;
+    console.error(
+      `[dsh-jira-harness] Using isolated worktree ${worktree.worktreePath} (branch ${worktree.branchName})`,
+    );
+  }
+
   return await new Promise<number>((resolve) => {
     const quotedCmd = [dshBin, ...dshArgs.map((arg) => (arg.includes(' ') ? `"${arg}"` : arg))].join(' ');
     const child =
       process.platform === 'win32'
         ? spawn('cmd.exe', ['/d', '/s', '/c', quotedCmd], {
-            cwd: process.cwd(),
+            cwd: spawnCwd,
             stdio: ['pipe', 'inherit', 'inherit'],
           })
         : spawn(dshBin, dshArgs, {
-            cwd: process.cwd(),
+            cwd: spawnCwd,
             stdio: ['pipe', 'inherit', 'inherit'],
           });
+
+    let settled = false;
+    const cleanup = (exitCode?: number) => {
+      clearTimeout(timer);
+      process.off('SIGINT', onSignal);
+      process.off('SIGTERM', onSignal);
+      if (child.pid !== undefined) {
+        const meta = getLockStatus(key, { stateDir: config.stateDir });
+        if (meta?.pid === child.pid) {
+          releaseLock(key, { stateDir: config.stateDir });
+        }
+      }
+      if (worktree && worktree.created && exitCode === 0) {
+        try {
+          if (isWorktreeClean(worktree.worktreePath)) {
+            cleanupTicketWorktree({
+              repoTopLevel: worktree.repoTopLevel,
+              worktreePath: worktree.worktreePath,
+            });
+          }
+        } catch {
+          // Leave worktree intact if cleanup inspection fails
+        }
+      }
+    };
+
+    const onSignal = (sig: NodeJS.Signals) => {
+      child.kill(sig);
+    };
+    process.on('SIGINT', onSignal);
+    process.on('SIGTERM', onSignal);
 
     const timer = setTimeout(() => {
       child.kill('SIGTERM');
@@ -67,15 +137,20 @@ async function runHeadless(rawKey: string, jsonOutput: boolean): Promise<number>
     child.stdin.end();
 
     child.on('error', (err) => {
-      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      cleanup();
       console.error(`Failed to launch '${dshBin}': ${err.message}`);
       console.error('Ensure @deepseek-ai/dsh is installed (or set DSH_BIN).');
       resolve(2);
     });
 
     child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve(code ?? 1);
+      if (settled) return;
+      settled = true;
+      const finalCode = code ?? 1;
+      cleanup(finalCode);
+      resolve(finalCode);
     });
   });
 }
@@ -83,7 +158,8 @@ async function runHeadless(rawKey: string, jsonOutput: boolean): Promise<number>
 async function main(argv: string[]): Promise<number> {
   const dryRun = argv.includes('--dry-run');
   const jsonFlag = argv.includes('--json');
-  const args = argv.filter((arg) => arg !== '--dry-run' && arg !== '--json');
+  const useWorktree = argv.includes('--worktree');
+  const args = argv.filter((arg) => arg !== '--dry-run' && arg !== '--json' && arg !== '--worktree');
 
   if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
     console.log(USAGE);
@@ -170,7 +246,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (sub === 'headless' && args.length === 2) {
-    return await runHeadless(args[1]!, jsonFlag);
+    return await runHeadless(args[1]!, { jsonOutput: jsonFlag, useWorktree }, config);
   }
 
   console.error(USAGE);
@@ -182,7 +258,8 @@ main(process.argv.slice(2)).then(
     process.exitCode = code;
   },
   (error) => {
-    console.error(error instanceof Error ? error.message : String(error));
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error(redactSecrets(msg, collectRuntimeSecrets()));
     process.exitCode = 1;
   },
 );

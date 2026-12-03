@@ -68,18 +68,26 @@ export function loadDotenv(dotenvPath = '.env', env: NodeJS.ProcessEnv = process
   try {
     const raw = readFileSync(dotenvPath, 'utf8');
     for (const rawLine of raw.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith('#') || !line.includes('=')) {
+      let line = rawLine.trim();
+      if (!line || line.startsWith('#')) {
+        continue;
+      }
+      if (line.startsWith('export ')) {
+        line = line.slice('export '.length).trim();
+      }
+      if (!line.includes('=')) {
         continue;
       }
       const eqIndex = line.indexOf('=');
       const key = line.slice(0, eqIndex).trim();
       let value = line.slice(eqIndex + 1).trim();
       if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
+        (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+        (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
       ) {
         value = value.slice(1, -1);
+      } else {
+        value = value.replace(/\s+#.*$/, '').trim();
       }
       if (key && env[key] === undefined) {
         env[key] = value;
@@ -95,27 +103,28 @@ export function resolveHarnessConfig(
   cwd: string = process.cwd(),
   env: NodeJS.ProcessEnv = process.env,
 ): ResolvedHarnessConfig {
-  loadDotenv(path.join(cwd, '.env'), env);
+  const scopedEnv: NodeJS.ProcessEnv = { ...env };
+  loadDotenv(path.join(cwd, '.env'), scopedEnv);
 
-  const envTransitions = env.JIRA_ALLOWED_TRANSITIONS
-    ? env.JIRA_ALLOWED_TRANSITIONS.split(',').map((item) => item.trim()).filter(Boolean)
+  const envTransitions = scopedEnv.JIRA_ALLOWED_TRANSITIONS
+    ? scopedEnv.JIRA_ALLOWED_TRANSITIONS.split(',').map((item) => item.trim()).filter(Boolean)
     : undefined;
 
   const requiredLabel =
-    env.JIRA_REQUIRED_LABEL !== undefined
-      ? env.JIRA_REQUIRED_LABEL
+    scopedEnv.JIRA_REQUIRED_LABEL !== undefined
+      ? scopedEnv.JIRA_REQUIRED_LABEL
       : (pluginConfig.requiredLabel ?? 'ai-ready');
 
-  const maxFixRoundsRaw = Number.parseInt(env.HARNESS_MAX_FIX_ROUNDS ?? '', 10);
-  const lockTtlRaw = Number.parseInt(env.HARNESS_LOCK_TTL_MINUTES ?? '', 10);
+  const maxFixRoundsRaw = Number.parseInt(scopedEnv.HARNESS_MAX_FIX_ROUNDS ?? '', 10);
+  const lockTtlRaw = Number.parseInt(scopedEnv.HARNESS_LOCK_TTL_MINUTES ?? '', 10);
 
   return {
-    jiraBaseUrl: (env.JIRA_BASE_URL ?? pluginConfig.jiraBaseUrl ?? '').trim(),
-    jiraEmail: (env.JIRA_EMAIL ?? pluginConfig.jiraEmail ?? '').trim(),
-    jiraApiToken: (env.JIRA_API_TOKEN ?? pluginConfig.jiraApiToken ?? '').trim(),
+    jiraBaseUrl: (scopedEnv.JIRA_BASE_URL ?? pluginConfig.jiraBaseUrl ?? '').trim(),
+    jiraEmail: (scopedEnv.JIRA_EMAIL ?? pluginConfig.jiraEmail ?? '').trim(),
+    jiraApiToken: (scopedEnv.JIRA_API_TOKEN ?? pluginConfig.jiraApiToken ?? '').trim(),
     requiredLabel,
     allowedTransitions: envTransitions ?? pluginConfig.allowedTransitions ?? ['In Review'],
-    branchPrefix: env.HARNESS_BRANCH_PREFIX || pluginConfig.branchPrefix || 'ai/',
+    branchPrefix: scopedEnv.HARNESS_BRANCH_PREFIX || pluginConfig.branchPrefix || 'ai/',
     maxFixRounds: Number.isFinite(maxFixRoundsRaw) && maxFixRoundsRaw > 0
       ? maxFixRoundsRaw
       : (pluginConfig.maxFixRounds ?? 3),
@@ -123,24 +132,24 @@ export function resolveHarnessConfig(
       ? lockTtlRaw
       : (pluginConfig.lockTtlMinutes ?? 120),
     stateDir:
-      env.HARNESS_STATE_DIR ||
+      scopedEnv.HARNESS_STATE_DIR ||
       pluginConfig.stateDir ||
       path.join(os.homedir(), '.dsh-jira-harness', 'locks'),
     commentDedupe:
-      env.JIRA_COMMENT_DEDUPE !== undefined
-        ? env.JIRA_COMMENT_DEDUPE !== '0'
+      scopedEnv.JIRA_COMMENT_DEDUPE !== undefined
+        ? scopedEnv.JIRA_COMMENT_DEDUPE !== '0'
         : (pluginConfig.commentDedupe ?? true),
     allowHttp:
-      env.JIRA_ALLOW_HTTP !== undefined
-        ? env.JIRA_ALLOW_HTTP === '1'
+      scopedEnv.JIRA_ALLOW_HTTP !== undefined
+        ? scopedEnv.JIRA_ALLOW_HTTP === '1'
         : (pluginConfig.allowHttp ?? false),
     allowCiEdit:
-      env.HARNESS_ALLOW_CI_EDIT !== undefined
-        ? env.HARNESS_ALLOW_CI_EDIT === '1'
+      scopedEnv.HARNESS_ALLOW_CI_EDIT !== undefined
+        ? scopedEnv.HARNESS_ALLOW_CI_EDIT === '1'
         : (pluginConfig.allowCiEdit ?? false),
     allowOtherPr:
-      env.HARNESS_ALLOW_OTHER_PR !== undefined
-        ? env.HARNESS_ALLOW_OTHER_PR === '1'
+      scopedEnv.HARNESS_ALLOW_OTHER_PR !== undefined
+        ? scopedEnv.HARNESS_ALLOW_OTHER_PR === '1'
         : (pluginConfig.allowOtherPr ?? false),
   };
 }

@@ -48,7 +48,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/guard.test.ts tests/jira.test.ts tests/ticket-lock.test.ts tests/plugin.test.ts tests/presets.test.ts"
+    "test": "node --test tests/guard.test.ts tests/jira.test.ts tests/ticket-lock.test.ts tests/redact-config-verify.test.ts tests/plugin.test.ts tests/presets.test.ts tests/e2e-jira.test.ts"
   },
   "keywords": [
     "deepseek",
